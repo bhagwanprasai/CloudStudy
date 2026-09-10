@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/services/">
+    <Project Path="services/ApiGateway/ApiGateway.csproj" />
+    <Project Path="services/AuthService/AuthService.csproj" />
+    <Project Path="services/CalendarService/CalendarService.csproj" />
+    <Project Path="services/NotesService/NotesService.csproj" />
+    <Project Path="services/PomodoroService/PomodoroService.csproj" />
+    <Project Path="services/TaskService/TaskService.csproj" />
+  </Folder>
+</Solution>

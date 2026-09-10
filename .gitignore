@@ -1,0 +1,49 @@
+# ===== .NET =====
+bin/
+obj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Test results
+[Tt]est[Rr]esult*/
+*.trx
+
+# ===== Rider / JetBrains =====
+.idea/
+*.iml
+out/
+
+# ===== VS Code (in case you ever use it too) =====
+.vscode/
+
+# ===== OS junk =====
+.DS_Store
+Thumbs.db
+
+# ===== Secrets / local config =====
+appsettings.Development.json
+appsettings.Local.json
+*.pfx
+.env
+.env.local
+
+# ===== Docker =====
+# (docker-compose.yml itself SHOULD be committed — don't ignore it)
+
+# ===== Node / React (frontend, once it exists) =====
+node_modules/
+dist/
+build/
+.env
+npm-debug.log*
+yarn-error.log*
+
+# ===== Database =====
+*.db
+*.sqlite
+
+# ===== Logs =====
+*.log
+logs/
