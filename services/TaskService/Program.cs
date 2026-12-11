@@ -10,12 +10,20 @@ builder.AddPostgresDb<TaskDbContext>();
 
 builder.Services.AddScoped<TaskItemService>();
 
-// Task events -> SNS (Floci locally) -> CalendarService
-if (builder.Configuration.GetValue("Messaging:Enabled", true))
+// Task events -> CalendarService over HTTP (shared-secret authenticated).
+// Delivery goes through the outbox table, so CalendarService can be down without losing events.
+var calendarBaseUrl = builder.Configuration["Peers:Calendar:BaseUrl"] ?? "http://localhost:5003";
+var internalToken = builder.Configuration["Internal:Token"]
+    ?? throw new InvalidOperationException("Internal:Token is not configured. Set Internal__Token (see appsettings.json).");
+
+builder.Services.AddHttpClient("calendar-events", client =>
 {
-    builder.Services.AddAwsMessaging(builder.Configuration);
-    builder.Services.AddHostedService<OutboxPublisher>();
-}
+    client.BaseAddress = new Uri(calendarBaseUrl);
+    client.DefaultRequestHeaders.Add(InternalEventHeaders.Token, internalToken);
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
+
+builder.Services.AddHostedService<OutboxPublisher>();
 
 var app = builder.Build();
 

@@ -1,7 +1,7 @@
 namespace TaskService.Models;
 
 // Transactional outbox: events are saved in the same transaction as the task change,
-// then OutboxPublisher forwards them to SNS (Floci locally) where CalendarService picks them up.
+// then OutboxPublisher delivers them to CalendarService over HTTP where they are applied idempotently.
 public class OutboxMessage
 {
     public Guid Id { get; set; } = Guid.NewGuid();

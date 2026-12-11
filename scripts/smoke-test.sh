@@ -41,7 +41,7 @@ check "create task" "High" "$(echo "$TASK" | jq -r .priority)"
 check "list tasks" "1" "$(curl -s "${H[@]}" "$G/api/tasks?tag=smoke" | jq -r .totalCount)"
 check "upcoming" "Smoke task" "$(curl -s "${H[@]}" "$G/api/tasks/upcoming?days=3" | jq -r '.[0].title')"
 
-echo "== Task -> Calendar sync (SNS/SQS)"
+echo "== Task -> Calendar sync (HTTP outbox)"
 RANGE="from=${TOMORROW}T00:00:00Z&to=${TOMORROW}T23:59:59Z"
 synced() { curl -s "${H[@]}" "$G/api/calendar/events?$RANGE" | jq -r "$1"; }
 wait_for() { for _ in $(seq 1 20); do [[ "$(synced "$1")" == "$2" ]] && break; sleep 0.5; done; synced "$1"; }

@@ -1,15 +1,17 @@
-using Amazon.SimpleNotificationService;
-using Amazon.SimpleNotificationService.Model;
+using System.Net.Http.Json;
+using System.Text.Json;
+using BuildingBlocks.Contracts;
 using BuildingBlocks.Messaging;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 using TaskService.Data;
 
 namespace TaskService.Services;
 
 /// <summary>
-/// Polls the OutboxMessages table and publishes unprocessed events to the task-events SNS topic.
-/// Delivery is at-least-once: a crash between publish and save re-sends the event, so consumers must be idempotent.
+/// Polls the OutboxMessages table and delivers each event to CalendarService over HTTP
+/// (POST {CalendarBaseUrl}/internal/task-events, authenticated with a shared secret).
+/// Delivery is at-least-once: a failed delivery keeps the message in the outbox for a retry,
+/// and the receiver is idempotent, so duplicates are safe.
 /// Runs as a single instance; scaling out would need row locking (FOR UPDATE SKIP LOCKED).
 /// </summary>
 public class OutboxPublisher : BackgroundService
@@ -20,24 +22,20 @@ public class OutboxPublisher : BackgroundService
     private static readonly TimeSpan Retention = TimeSpan.FromDays(7);
 
     private readonly IServiceScopeFactory _scopes;
-    private readonly IAmazonSimpleNotificationService _sns;
-    private readonly MessagingOptions _options;
+    private readonly IHttpClientFactory _httpClientFactory;
     private readonly TimeProvider _time;
     private readonly ILogger<OutboxPublisher> _logger;
 
-    private string? _topicArn;
     private DateTimeOffset _lastCleanup = DateTimeOffset.MinValue;
 
     public OutboxPublisher(
         IServiceScopeFactory scopes,
-        IAmazonSimpleNotificationService sns,
-        IOptions<MessagingOptions> options,
+        IHttpClientFactory httpClientFactory,
         TimeProvider time,
         ILogger<OutboxPublisher> logger)
     {
         _scopes = scopes;
-        _sns = sns;
-        _options = options.Value;
+        _httpClientFactory = httpClientFactory;
         _time = time;
         _logger = logger;
     }
@@ -63,9 +61,8 @@ public class OutboxPublisher : BackgroundService
             }
             catch (Exception ex)
             {
-                _topicArn = null;
                 delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, MaxBackoff.Ticks));
-                _logger.LogWarning(ex, "Outbox publishing failed, retrying in {Delay}", delay);
+                _logger.LogWarning(ex, "Outbox delivery failed, retrying in {Delay}", delay);
             }
 
             await Task.Delay(delay, _time, stoppingToken);
@@ -84,24 +81,21 @@ public class OutboxPublisher : BackgroundService
             .ToListAsync(ct);
         if (messages.Count == 0) return 0;
 
-        // CreateTopic is idempotent and returns the existing ARN
-        _topicArn ??= (await _sns.CreateTopicAsync(_options.TaskEventsTopic, ct)).TopicArn;
-
+        var client = _httpClientFactory.CreateClient("calendar-events");
         var published = 0;
+
         foreach (var message in messages)
         {
             try
             {
-                await _sns.PublishAsync(new PublishRequest
-                {
-                    TopicArn = _topicArn,
-                    Message = message.Payload,
-                    MessageAttributes = new Dictionary<string, MessageAttributeValue>
-                    {
-                        [MessageAttributes.EventType] = new() { DataType = "String", StringValue = message.Type },
-                        [MessageAttributes.EventId] = new() { DataType = "String", StringValue = message.Id.ToString() }
-                    }
-                }, ct);
+                var payload = JsonSerializer.Deserialize<TaskEventPayload>(message.Payload, JsonSerializerOptions.Web)
+                              ?? throw new InvalidOperationException("Empty task event payload");
+                var envelope = new TaskEventEnvelope(message.Id, message.Type, payload);
+
+                using var response = await client.PostAsJsonAsync("/internal/task-events", envelope, ct);
+                if (!response.IsSuccessStatusCode)
+                    throw new HttpRequestException(
+                        $"CalendarService responded {(int)response.StatusCode} {response.ReasonPhrase}");
 
                 message.ProcessedAt = _time.GetUtcNow();
                 message.LastError = null;
@@ -112,13 +106,13 @@ public class OutboxPublisher : BackgroundService
                 message.Attempts++;
                 message.LastError = ex.Message.Length > 500 ? ex.Message[..500] : ex.Message;
                 await db.SaveChangesAsync(ct);
-                // Stop here so later events for the same task aren't published before this one
+                // Stop here so later events for the same task aren't delivered before this one
                 throw;
             }
         }
 
         await db.SaveChangesAsync(ct);
-        _logger.LogDebug("Published {Count} task events", published);
+        _logger.LogDebug("Delivered {Count} task events to CalendarService", published);
         return published;
     }
 

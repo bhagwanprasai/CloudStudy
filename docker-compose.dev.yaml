@@ -1,0 +1,6 @@
+# Local-development overrides: publishes Postgres on localhost:5432 so services can run on the host (dotnet run).
+#   docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d db
+services:
+  db:
+    ports:
+      - "5432:5432"
