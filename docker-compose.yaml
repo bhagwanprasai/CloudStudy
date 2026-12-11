@@ -1,0 +1,146 @@
+# Infrastructure (databases + Floci):   docker compose up -d
+# Everything incl. all services:        docker compose --profile apps up -d --build
+#   -> API gateway on http://localhost:5000  (Scalar docs: http://localhost:5000/scalar)
+name: productivity-suite
+
+x-postgres: &postgres
+  image: postgres:16
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+
+x-service: &service
+  build:
+    context: .
+  restart: unless-stopped
+  profiles: ["apps"]
+  environment: &service-env
+    ASPNETCORE_ENVIRONMENT: Development
+    Database__MigrateOnStartup: "true"
+    Jwt__Key: ${JWT_KEY:-this-is-a-temporary-dev-secret-key-change-before-prod-32chars}
+    Messaging__ServiceUrl: http://floci:4566
+
+services:
+  # ---------- Databases (one per service) ----------
+  authservice-db:
+    <<: *postgres
+    environment:
+      POSTGRES_USER: authservice
+      POSTGRES_PASSWORD: devpassword
+      POSTGRES_DB: authservice_db
+    ports: ["5432:5432"]
+    volumes: [authservice-data:/var/lib/postgresql/data]
+
+  taskservice-db:
+    <<: *postgres
+    environment:
+      POSTGRES_USER: taskservice
+      POSTGRES_PASSWORD: devpassword
+      POSTGRES_DB: taskservice_db
+    ports: ["5433:5432"]
+    volumes: [taskservice-data:/var/lib/postgresql/data]
+
+  calendarservice-db:
+    <<: *postgres
+    environment:
+      POSTGRES_USER: calendarservice
+      POSTGRES_PASSWORD: devpassword
+      POSTGRES_DB: calendarservice_db
+    ports: ["5434:5432"]
+    volumes: [calendarservice-data:/var/lib/postgresql/data]
+
+  notesservice-db:
+    <<: *postgres
+    environment:
+      POSTGRES_USER: notesservice
+      POSTGRES_PASSWORD: devpassword
+      POSTGRES_DB: notesservice_db
+    ports: ["5435:5432"]
+    volumes: [notesservice-data:/var/lib/postgresql/data]
+
+  pomodoroservice-db:
+    <<: *postgres
+    environment:
+      POSTGRES_USER: pomodoroservice
+      POSTGRES_PASSWORD: devpassword
+      POSTGRES_DB: pomodoroservice_db
+    ports: ["5436:5432"]
+    volumes: [pomodoroservice-data:/var/lib/postgresql/data]
+
+  # ---------- Local AWS (SNS/SQS event bus) ----------
+  floci:
+    image: floci/floci:latest
+    restart: unless-stopped
+    ports: ["4566:4566"]
+
+  # ---------- Services (profile: apps) ----------
+  auth-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: AuthService } }
+    environment:
+      <<: *service-env
+      ConnectionStrings__DefaultConnection: Host=authservice-db;Port=5432;Database=authservice_db;Username=authservice;Password=devpassword
+    depends_on:
+      authservice-db: { condition: service_healthy }
+
+  task-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: TaskService } }
+    environment:
+      <<: *service-env
+      ConnectionStrings__DefaultConnection: Host=taskservice-db;Port=5432;Database=taskservice_db;Username=taskservice;Password=devpassword
+    depends_on:
+      taskservice-db: { condition: service_healthy }
+      floci: { condition: service_started }
+
+  calendar-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: CalendarService } }
+    environment:
+      <<: *service-env
+      ConnectionStrings__DefaultConnection: Host=calendarservice-db;Port=5432;Database=calendarservice_db;Username=calendarservice;Password=devpassword
+    depends_on:
+      calendarservice-db: { condition: service_healthy }
+      floci: { condition: service_started }
+
+  notes-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: NotesService } }
+    environment:
+      <<: *service-env
+      ConnectionStrings__DefaultConnection: Host=notesservice-db;Port=5432;Database=notesservice_db;Username=notesservice;Password=devpassword
+    depends_on:
+      notesservice-db: { condition: service_healthy }
+
+  pomodoro-service:
+    <<: *service
+    build: { context: ., args: { SERVICE: PomodoroService } }
+    environment:
+      <<: *service-env
+      ConnectionStrings__DefaultConnection: Host=pomodoroservice-db;Port=5432;Database=pomodoroservice_db;Username=pomodoroservice;Password=devpassword
+    depends_on:
+      pomodoroservice-db: { condition: service_healthy }
+
+  api-gateway:
+    <<: *service
+    build: { context: ., args: { SERVICE: ApiGateway } }
+    environment:
+      <<: *service-env
+      ReverseProxy__Clusters__auth__Destinations__primary__Address: http://auth-service:8080
+      ReverseProxy__Clusters__tasks__Destinations__primary__Address: http://task-service:8080
+      ReverseProxy__Clusters__calendar__Destinations__primary__Address: http://calendar-service:8080
+      ReverseProxy__Clusters__notes__Destinations__primary__Address: http://notes-service:8080
+      ReverseProxy__Clusters__pomodoro__Destinations__primary__Address: http://pomodoro-service:8080
+    ports: ["5000:8080"]
+    depends_on: [auth-service, task-service, calendar-service, notes-service, pomodoro-service]
+
+volumes:
+  # Names kept from the earlier per-service compose files so existing data carries over
+  authservice-data: { name: authservice_authservice-data }
+  taskservice-data: { name: taskservice_taskservice-data }
+  calendarservice-data:
+  notesservice-data:
+  pomodoroservice-data:

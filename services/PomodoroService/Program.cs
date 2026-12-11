@@ -1,23 +1,27 @@
+using System.Text.Json.Serialization;
+using BuildingBlocks.Hosting;
+using Microsoft.AspNetCore.SignalR;
+using PomodoroService.Data;
+using PomodoroService.Services;
+
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
+builder.AddServiceDefaults();
+builder.AddPostgresDb<PomodoroDbContext>();
 
-builder.Services.AddControllers();
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-builder.Services.AddOpenApi();
+// String enums, same as the REST API
+builder.Services.AddSignalR()
+    .AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.AddSingleton<IUserIdProvider, SubClaimUserIdProvider>();
+builder.Services.AddSingleton<PomodoroNotifier>();
+builder.Services.AddScoped<TimerService>();
+builder.Services.AddScoped<StatsService>();
+builder.Services.AddHostedService<SessionCompleter>();
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi();
-}
-
-app.UseHttpsRedirection();
-
-app.UseAuthorization();
-
-app.MapControllers();
+app.UseServiceDefaults();
+app.MapHub<PomodoroHub>("/hubs/pomodoro");
+await app.MigrateDatabaseAsync<PomodoroDbContext>();
 
 app.Run();

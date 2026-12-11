@@ -1,23 +1,122 @@
+using System.Text.Json;
+using System.Threading.RateLimiting;
+using BuildingBlocks.Auth;
+using Microsoft.AspNetCore.RateLimiting;
+using Scalar.AspNetCore;
+using Yarp.ReverseProxy.Configuration;
+
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
+const string correlationHeader = "X-Correlation-Id";
 
-builder.Services.AddControllers();
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-builder.Services.AddOpenApi();
+// Routes and downstream addresses live in appsettings.json under "ReverseProxy"
+builder.Services.AddReverseProxy()
+    .LoadFromConfig(builder.Configuration.GetSection("ReverseProxy"));
+
+// Reject bad/expired tokens at the edge; services validate again (defence in depth)
+builder.Services.AddJwtAuth(builder.Configuration);
+
+builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
+    .WithOrigins(builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? [])
+    .AllowAnyHeader()
+    .AllowAnyMethod()
+    // SignalR needs credentials
+    .AllowCredentials()
+    .WithExposedHeaders(correlationHeader)));
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    // Login/register brute-force protection, per client IP
+    options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = builder.Configuration.GetValue("RateLimiting:AuthPermitPerMinute", 20),
+            Window = TimeSpan.FromMinutes(1)
+        }));
+
+    // Everything else: per user when signed in, otherwise per IP
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            context.User.Identity?.IsAuthenticated == true
+                ? context.User.GetUserId()
+                : context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = builder.Configuration.GetValue("RateLimiting:GlobalPermitPerMinute", 600),
+                Window = TimeSpan.FromMinutes(1)
+            }));
+});
+
+builder.Services.AddHttpClient("health", c => c.Timeout = TimeSpan.FromSeconds(3));
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
+// Tag every request so one call can be traced through each service's logs
+app.Use(async (context, next) =>
+{
+    if (!context.Request.Headers.TryGetValue(correlationHeader, out var id) || string.IsNullOrWhiteSpace(id))
+    {
+        id = Guid.NewGuid().ToString("N");
+        context.Request.Headers[correlationHeader] = id;
+    }
+
+    context.Response.Headers[correlationHeader] = id;
+    await next();
+});
+
+app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();
+
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();
+    // One Scalar page for every service; each document is proxied from /openapi/{service}.json
+    app.MapScalarApiReference(options =>
+    {
+        options.WithTitle("Productivity Suite API");
+        options.AddPreferredSecuritySchemes("Bearer");
+        options.AddDocument("auth", "Auth", "/openapi/auth.json", isDefault: true);
+        options.AddDocument("tasks", "Tasks", "/openapi/tasks.json");
+        options.AddDocument("calendar", "Calendar", "/openapi/calendar.json");
+        options.AddDocument("notes", "Notes", "/openapi/notes.json");
+        options.AddDocument("pomodoro", "Pomodoro", "/openapi/pomodoro.json");
+    });
 }
 
-app.UseHttpsRedirection();
+// Aggregated health: the gateway is healthy only when every downstream service is
+app.MapGet("/health", async (IProxyConfigProvider proxyConfig, IHttpClientFactory httpFactory, CancellationToken ct) =>
+{
+    var client = httpFactory.CreateClient("health");
+    var checks = proxyConfig.GetConfig().Clusters.Select(async cluster =>
+    {
+        var address = cluster.Destinations!.Values.First().Address.TrimEnd('/');
+        try
+        {
+            using var response = await client.GetAsync($"{address}/health", ct);
+            return (cluster.ClusterId,
+                Status: response.IsSuccessStatusCode ? "Healthy" : $"Unhealthy ({(int)response.StatusCode})");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            return (cluster.ClusterId, Status: "Unreachable");
+        }
+    });
 
-app.UseAuthorization();
+    var results = await Task.WhenAll(checks);
+    var healthy = results.All(r => r.Status == "Healthy");
+    return Results.Json(
+        new
+        {
+            status = healthy ? "Healthy" : "Degraded", services = results.ToDictionary(r => r.ClusterId, r => r.Status)
+        },
+        new JsonSerializerOptions(JsonSerializerDefaults.Web),
+        statusCode: healthy ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
+}).AllowAnonymous().DisableRateLimiting();
 
-app.MapControllers();
+app.MapReverseProxy();
 
 app.Run();

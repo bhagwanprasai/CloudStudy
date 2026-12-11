@@ -7,4 +7,7 @@
     <Project Path="services/PomodoroService/PomodoroService.csproj" />
     <Project Path="services/TaskService/TaskService.csproj" />
   </Folder>
+  <Folder Name="/shared/">
+    <Project Path="shared/BuildingBlocks/BuildingBlocks.csproj" />
+  </Folder>
 </Solution>

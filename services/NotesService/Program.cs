@@ -1,23 +1,18 @@
+using BuildingBlocks.Hosting;
+using NotesService.Data;
+using NotesService.Services;
+
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
+builder.AddServiceDefaults();
+builder.AddPostgresDb<NotesDbContext>();
 
-builder.Services.AddControllers();
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-builder.Services.AddOpenApi();
+builder.Services.AddScoped<NoteService>();
+builder.Services.AddHostedService<TrashPurger>();
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi();
-}
-
-app.UseHttpsRedirection();
-
-app.UseAuthorization();
-
-app.MapControllers();
+app.UseServiceDefaults();
+await app.MigrateDatabaseAsync<NotesDbContext>();
 
 app.Run();

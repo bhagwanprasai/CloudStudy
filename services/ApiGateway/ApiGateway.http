@@ -1,6 +1,83 @@
-@ApiGateway_HostAddress = http://localhost:5189
+# Everything goes through the gateway. Run: scripts/run-all.sh  (or docker compose --profile apps up -d)
+@Gateway = http://localhost:5000
 
-GET {{ApiGateway_HostAddress}}/weatherforecast/
-Accept: application/json
+### Health of every service
+GET {{Gateway}}/health
+
+### Register
+POST {{Gateway}}/api/auth/register
+Content-Type: application/json
+
+{ "email": "you@example.com", "password": "Passw0rd!", "displayName": "You" }
+
+### Login (copy "token" and "refreshToken" below)
+POST {{Gateway}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "you@example.com", "password": "Passw0rd!" }
 
 ###
+@token = paste-jwt-here
+@refreshToken = paste-refresh-token-here
+
+### Refresh
+POST {{Gateway}}/api/auth/refresh
+Content-Type: application/json
+
+{ "refreshToken": "{{refreshToken}}" }
+
+### Me
+GET {{Gateway}}/api/auth/me
+Authorization: Bearer {{token}}
+
+### Create a scheduled task (shows up on the calendar a moment later)
+POST {{Gateway}}/api/tasks
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "title": "Write report", "priority": "High", "startDate": "2026-10-15T09:00:00Z", "dueDate": "2026-10-15T11:00:00Z" }
+
+### Calendar range (manual events + synced tasks)
+GET {{Gateway}}/api/calendar/events?from=2026-10-13T00:00:00Z&to=2026-10-20T00:00:00Z
+Authorization: Bearer {{token}}
+
+### Agenda
+GET {{Gateway}}/api/calendar/agenda?days=7&tz=Asia/Kathmandu
+Authorization: Bearer {{token}}
+
+### Create a recurring event
+POST {{Gateway}}/api/calendar/events
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "title": "Standup", "start": "2026-10-14T09:15:00+05:45", "end": "2026-10-14T09:30:00+05:45", "recurrence": "Weekly" }
+
+### Free 60-minute slots
+GET {{Gateway}}/api/calendar/free-slots?date=2026-10-15&durationMinutes=60&tz=Asia/Kathmandu
+Authorization: Bearer {{token}}
+
+### Create a note
+POST {{Gateway}}/api/notes
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "title": "Ideas", "content": "- dark mode\n- weekly review", "tags": ["product"], "color": "Yellow" }
+
+### Search notes
+GET {{Gateway}}/api/notes?search=review
+Authorization: Bearer {{token}}
+
+### Start a focus session
+POST {{Gateway}}/api/pomodoro/start
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "taskTitle": "Write report" }
+
+### Current timer
+GET {{Gateway}}/api/pomodoro/current
+Authorization: Bearer {{token}}
+
+### Pomodoro stats
+GET {{Gateway}}/api/pomodoro/stats?tz=Asia/Kathmandu
+Authorization: Bearer {{token}}

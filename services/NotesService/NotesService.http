@@ -1,6 +1,0 @@
-@NotesService_HostAddress = http://localhost:5087
-
-GET {{NotesService_HostAddress}}/weatherforecast/
-Accept: application/json
-
-###

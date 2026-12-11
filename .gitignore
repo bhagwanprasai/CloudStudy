@@ -47,3 +47,10 @@ yarn-error.log*
 # ===== Logs =====
 *.log
 logs/
+
+# ===== Local run logs =====
+.logs/
+
+# ===== Local AI tool configs (machine-specific) =====
+.claude/
+.codex/

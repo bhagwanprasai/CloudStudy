@@ -1,6 +1,79 @@
-@TaskService_HostAddress = http://localhost:5207
+@AuthService_HostAddress = http://localhost:5000
+@TaskService_HostAddress = http://localhost:5000
 
-GET {{TaskService_HostAddress}}/weatherforecast/
-Accept: application/json
+### Log in through AuthService and paste the token below
+POST {{AuthService_HostAddress}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "you@example.com", "password": "Passw0rd!" }
 
 ###
+@token = paste-jwt-here
+@taskId = 00000000-0000-0000-0000-000000000000
+
+### Create a task
+POST {{TaskService_HostAddress}}/api/tasks
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "title": "Daily standup",
+  "priority": "High",
+  "dueDate": "2026-10-14T09:00:00+05:45",
+  "recurrence": "Daily",
+  "tags": ["work"],
+  "subTasks": ["Prep notes", "Join call"]
+}
+
+### List (filters: status, priority, tag, search, dueFrom, dueTo, overdue, includeArchived, includeCompleted, sortBy, descending, page, pageSize)
+GET {{TaskService_HostAddress}}/api/tasks?sortBy=priority&descending=true
+Authorization: Bearer {{token}}
+
+### Today / upcoming / overdue / stats / tags
+GET {{TaskService_HostAddress}}/api/tasks/today?tz=Asia/Kathmandu
+Authorization: Bearer {{token}}
+
+###
+GET {{TaskService_HostAddress}}/api/tasks/upcoming?days=7&tz=Asia/Kathmandu
+Authorization: Bearer {{token}}
+
+###
+GET {{TaskService_HostAddress}}/api/tasks/overdue
+Authorization: Bearer {{token}}
+
+###
+GET {{TaskService_HostAddress}}/api/tasks/stats?tz=Asia/Kathmandu
+Authorization: Bearer {{token}}
+
+###
+GET {{TaskService_HostAddress}}/api/tasks/tags
+Authorization: Bearer {{token}}
+
+### Complete (returns the next occurrence for recurring tasks)
+POST {{TaskService_HostAddress}}/api/tasks/{{taskId}}/complete
+Authorization: Bearer {{token}}
+
+### Change status
+PATCH {{TaskService_HostAddress}}/api/tasks/{{taskId}}/status
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "status": "InProgress" }
+
+### Reschedule
+PATCH {{TaskService_HostAddress}}/api/tasks/{{taskId}}/schedule
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "dueDate": "2026-10-15T17:00:00Z" }
+
+### Add a subtask
+POST {{TaskService_HostAddress}}/api/tasks/{{taskId}}/subtasks
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "title": "Post summary" }
+
+### Delete
+DELETE {{TaskService_HostAddress}}/api/tasks/{{taskId}}
+Authorization: Bearer {{token}}

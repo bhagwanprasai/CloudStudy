@@ -1,12 +1,10 @@
 using AuthService.DTOs;
 using AuthService.Models;
+using AuthService.Services;
+using BuildingBlocks.Auth;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Configuration;
-using Microsoft.IdentityModel.Tokens;
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
-using System.Text;
 
 namespace AuthService.Controllers;
 
@@ -15,12 +13,12 @@ namespace AuthService.Controllers;
 public class AuthController : ControllerBase
 {
     private readonly UserManager<AppUser> _userManager;
-    private readonly IConfiguration _config;
+    private readonly TokenService _tokens;
 
-    public AuthController(UserManager<AppUser> userManager, IConfiguration config)
+    public AuthController(UserManager<AppUser> userManager, TokenService tokens)
     {
         _userManager = userManager;
-        _config = config;
+        _tokens = tokens;
     }
 
     [HttpPost("register")]
@@ -30,47 +28,96 @@ public class AuthController : ControllerBase
         {
             UserName = dto.Email,
             Email = dto.Email,
-            DisplayName = dto.DisplayName
+            DisplayName = dto.DisplayName?.Trim()
         };
 
         var result = await _userManager.CreateAsync(user, dto.Password);
         if (!result.Succeeded)
-            return BadRequest(result.Errors);
+            return IdentityProblem(result);
 
-        var token = GenerateJwt(user);
-        return Ok(new AuthResponseDto(token, user.Email!, user.DisplayName));
+        return Ok(await _tokens.IssueAsync(user));
     }
 
     [HttpPost("login")]
     public async Task<ActionResult<AuthResponseDto>> Login(LoginDto dto)
     {
         var user = await _userManager.FindByEmailAsync(dto.Email);
-        if (user == null || !await _userManager.CheckPasswordAsync(user, dto.Password))
+        if (user is null)
             return Unauthorized("Invalid email or password");
 
-        var token = GenerateJwt(user);
-        return Ok(new AuthResponseDto(token, user.Email!, user.DisplayName));
+        if (await _userManager.IsLockedOutAsync(user))
+            return Problem("Account is temporarily locked after too many failed attempts.", statusCode: 423);
+
+        if (!await _userManager.CheckPasswordAsync(user, dto.Password))
+        {
+            await _userManager.AccessFailedAsync(user);
+            return Unauthorized("Invalid email or password");
+        }
+
+        await _userManager.ResetAccessFailedCountAsync(user);
+        return Ok(await _tokens.IssueAsync(user));
     }
 
-    private string GenerateJwt(AppUser user)
+    /// <summary>Exchange a refresh token for a new access + refresh token pair (the old one is revoked).</summary>
+    [HttpPost("refresh")]
+    public async Task<ActionResult<AuthResponseDto>> Refresh(RefreshDto dto)
+        => await _tokens.RefreshAsync(dto.RefreshToken) is { } response
+            ? Ok(response)
+            : Unauthorized("Invalid or expired refresh token");
+
+    [HttpPost("logout")]
+    public async Task<IActionResult> Logout(RefreshDto dto)
     {
-        var claims = new[]
-        {
-            new Claim(JwtRegisteredClaimNames.Sub, user.Id),
-            new Claim(JwtRegisteredClaimNames.Email, user.Email!),
-        };
+        await _tokens.RevokeAsync(dto.RefreshToken);
+        return NoContent();
+    }
 
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_config["Jwt:Key"]!));
-        var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+    [Authorize]
+    [HttpPost("logout-all")]
+    public async Task<IActionResult> LogoutAll()
+    {
+        await _tokens.RevokeAllAsync(User.GetUserId());
+        return NoContent();
+    }
 
-        var token = new JwtSecurityToken(
-            issuer: _config["Jwt:Issuer"],
-            audience: _config["Jwt:Audience"],
-            claims: claims,
-            expires: DateTime.UtcNow.AddHours(2),
-            signingCredentials: creds
-        );
+    [Authorize]
+    [HttpGet("me")]
+    public async Task<ActionResult<UserDto>> Me()
+        => await _userManager.FindByIdAsync(User.GetUserId()) is { } user
+            ? Ok(TokenService.ToUserDto(user))
+            : NotFound();
 
-        return new JwtSecurityTokenHandler().WriteToken(token);
+    [Authorize]
+    [HttpPut("me")]
+    public async Task<ActionResult<UserDto>> UpdateProfile(UpdateProfileDto dto)
+    {
+        var user = await _userManager.FindByIdAsync(User.GetUserId());
+        if (user is null) return NotFound();
+
+        user.DisplayName = string.IsNullOrWhiteSpace(dto.DisplayName) ? null : dto.DisplayName.Trim();
+        var result = await _userManager.UpdateAsync(user);
+        return result.Succeeded ? Ok(TokenService.ToUserDto(user)) : IdentityProblem(result);
+    }
+
+    /// <summary>Changes the password and signs out every other session.</summary>
+    [Authorize]
+    [HttpPost("change-password")]
+    public async Task<IActionResult> ChangePassword(ChangePasswordDto dto)
+    {
+        var user = await _userManager.FindByIdAsync(User.GetUserId());
+        if (user is null) return NotFound();
+
+        var result = await _userManager.ChangePasswordAsync(user, dto.CurrentPassword, dto.NewPassword);
+        if (!result.Succeeded) return IdentityProblem(result);
+
+        await _tokens.RevokeAllAsync(user.Id);
+        return NoContent();
+    }
+
+    private ActionResult IdentityProblem(IdentityResult result)
+    {
+        foreach (var error in result.Errors)
+            ModelState.AddModelError(error.Code, error.Description);
+        return ValidationProblem(ModelState);
     }
 }
