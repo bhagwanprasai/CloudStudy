@@ -66,12 +66,13 @@ async function refreshTokens(): Promise<boolean> {
 async function parseError(res: Response): Promise<string> {
   try {
     const body = await res.json()
+    // Prefer the specific field errors over the generic "validation errors" title
+    if (body?.errors && typeof body.errors === 'object') {
+      const messages = Object.values(body.errors as Record<string, string[]>).flat().filter(Boolean)
+      if (messages.length) return messages.join(' ')
+    }
     if (typeof body?.detail === 'string' && body.detail) return body.detail
     if (typeof body?.title === 'string' && body.title) return body.title
-    if (body?.errors && typeof body.errors === 'object') {
-      const first = Object.values(body.errors as Record<string, string[]>).flat()[0]
-      if (first) return first
-    }
     if (typeof body === 'string') return body
     return JSON.stringify(body)
   } catch {

@@ -66,7 +66,7 @@ export default function LoginPage() {
           <label className="field" htmlFor="password">Password</label>
           <input id="password" className="input" type="password" required minLength={mode === 'register' ? 8 : 1}
             value={password} onChange={e => setPassword(e.target.value)}
-            placeholder={mode === 'register' ? 'At least 8 characters' : '••••••••'}
+            placeholder={mode === 'register' ? '8+ chars, with upper & lower case and a digit' : '••••••••'}
             autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
 
           <button className="btn btn-primary" type="submit" disabled={busy}
