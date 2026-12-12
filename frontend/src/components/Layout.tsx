@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
+import { getTheme, toggleTheme, type Theme } from '../theme'
 
 const NAV = [
   { to: '/tasks', label: 'Tasks', icon: '✓' },
@@ -11,6 +13,7 @@ const NAV = [
 export default function Layout() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
+  const [theme, setThemeState] = useState<Theme>(() => getTheme())
   const initial = (user?.displayName || user?.email || '?').trim().charAt(0).toUpperCase()
 
   return (
@@ -39,6 +42,11 @@ export default function Layout() {
               <small>{user?.email}</small>
             </div>
           </div>
+          <button className="ghost-btn theme-toggle" onClick={() => setThemeState(toggleTheme())}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+            <span aria-hidden="true">{theme === 'dark' ? '☀️' : '🌙'}</span>
+            {theme === 'dark' ? 'Light mode' : 'Dark mode'}
+          </button>
           <button
             className="ghost-btn"
             onClick={() => {
