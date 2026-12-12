@@ -54,6 +54,17 @@ builder.Services.AddHttpClient("health", c => c.Timeout = TimeSpan.FromSeconds(3
 
 var app = builder.Build();
 
+// Serve the built React SPA from wwwroot (present when built via the root Dockerfile).
+// In local development without a frontend build, these no-op and / stays API-only.
+var spaRoot = Path.Combine(app.Environment.ContentRootPath, "wwwroot");
+var spaIndex = Path.Combine(spaRoot, "index.html");
+var serveSpa = File.Exists(spaIndex);
+if (serveSpa)
+{
+    app.UseDefaultFiles(new DefaultFilesOptions { DefaultFileNames = ["index.html"] });
+    app.UseStaticFiles();
+}
+
 // Tag every request so one call can be traced through each service's logs
 app.Use(async (context, next) =>
 {
@@ -118,5 +129,26 @@ app.MapGet("/health", async (IProxyConfigProvider proxyConfig, IHttpClientFactor
 }).AllowAnonymous().DisableRateLimiting();
 
 app.MapReverseProxy();
+
+// Client-side routing: unknown non-API paths return the SPA shell; API-shaped paths 404
+if (serveSpa)
+{
+    app.MapFallback(async context =>
+    {
+        var path = context.Request.Path.Value ?? "";
+        var isBackendPath = path.StartsWith("/api", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/hubs", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/openapi", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/scalar", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/health", StringComparison.OrdinalIgnoreCase);
+        if (isBackendPath)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+        context.Response.ContentType = "text/html; charset=utf-8";
+        await context.Response.SendFileAsync(spaIndex);
+    });
+}
 
 app.Run();

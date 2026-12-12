@@ -86,7 +86,7 @@ services:
 
   api-gateway:
     <<: *service
-    build: { context: ., target: gateway, args: { SERVICE: ApiGateway } }
+    build: { context: ., args: { SERVICE: ApiGateway } }
     environment:
       <<: *service-env
       ReverseProxy__Clusters__auth__Destinations__primary__Address: http://auth-service:8080
