@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { api, ApiError } from '../api/client'
 import type { PagedResult, Task, TaskPriority, TaskStats } from '../api/types'
+import TaskEditModal from '../components/TaskEditModal'
 
 type Tab = 'all' | 'today' | 'upcoming' | 'overdue' | 'done'
 
@@ -13,6 +14,8 @@ export default function TasksPage() {
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+  const [editing, setEditing] = useState<Task | null>(null)
 
   const [title, setTitle] = useState('')
   const [due, setDue] = useState('')
@@ -62,6 +65,11 @@ export default function TasksPage() {
 
   useEffect(() => { load() }, [load])
   useEffect(() => { loadStats() }, [loadStats])
+  useEffect(() => {
+    if (!toast) return
+    const id = setTimeout(() => setToast(null), 3500)
+    return () => clearTimeout(id)
+  }, [toast])
 
   async function addTask(e: FormEvent) {
     e.preventDefault()
@@ -87,8 +95,13 @@ export default function TasksPage() {
   async function complete(t: Task) {
     setTasks(prev => prev.map(x => (x.id === t.id ? { ...x, status: 'Done' } : x)))
     try {
-      await api(`/api/tasks/${t.id}/complete`, { method: 'POST' })
+      const res = await api<{ completed: Task; nextOccurrence: Task | null }>(`/api/tasks/${t.id}/complete`, { method: 'POST' })
+      if (res.nextOccurrence) {
+        const next = new Date(res.nextOccurrence.dueDate ?? res.nextOccurrence.startDate ?? '')
+        setToast(`Done! Next occurrence created${next.getTime() ? ` for ${next.toLocaleDateString()}` : ''}.`)
+      }
       loadStats()
+      load()
     } catch {
       load()
     }
@@ -103,7 +116,18 @@ export default function TasksPage() {
     }
   }
 
+  async function duplicate(t: Task) {
+    try {
+      await api(`/api/tasks/${t.id}/duplicate`, { method: 'POST' })
+      await Promise.all([load(), loadStats()])
+      setToast('Task duplicated')
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not duplicate task')
+    }
+  }
+
   async function remove(t: Task) {
+    if (!window.confirm(`Delete “${t.title}”?`)) return
     try {
       await api(`/api/tasks/${t.id}`, { method: 'DELETE' })
       setTasks(prev => prev.filter(x => x.id !== t.id))
@@ -156,33 +180,49 @@ export default function TasksPage() {
         ) : (
           <div className="task-list">
             {tasks.map(t => (
-              <TaskRow key={t.id} task={t} onComplete={complete} onReopen={reopen} onDelete={remove} />
+              <TaskRow key={t.id} task={t} onEdit={() => setEditing(t)} onComplete={complete} onReopen={reopen} onDelete={remove} onDuplicate={duplicate} />
             ))}
           </div>
         )}
       </div>
+
+      {editing && (
+        <TaskEditModal
+          task={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => { load(); loadStats() }}
+          onToast={setToast}
+        />
+      )}
+      {toast && <div className="toast">{toast}</div>}
     </>
   )
 }
 
-function TaskRow({ task, onComplete, onReopen, onDelete }: {
+function TaskRow({ task, onEdit, onComplete, onReopen, onDelete, onDuplicate }: {
   task: Task
+  onEdit: () => void
   onComplete: (t: Task) => void
   onReopen: (t: Task) => void
   onDelete: (t: Task) => void
+  onDuplicate: (t: Task) => void
 }): ReactNode {
   const done = task.status === 'Done'
   const due = task.dueDate ? new Date(task.dueDate) : null
   const dueLabel = due
     ? due.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
     : null
+  const recurring = task.recurrence !== 'None'
+  const subDone = task.subTasks.filter(s => s.isCompleted).length
 
   return (
     <div className="task-row">
       <input type="checkbox" className="task-check" checked={done}
         onChange={() => (done ? onReopen(task) : onComplete(task))} aria-label={done ? 'Reopen task' : 'Complete task'} />
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div className={`task-title${done ? ' done' : ''}`}>{task.title}</div>
+        <button className={`task-title task-link${done ? ' done' : ''}`} onClick={onEdit} title="Edit task">
+          {task.title}
+        </button>
         <div className="task-meta">
           <span className={`chip badge-priority-${task.priority}`}>{task.priority}</span>
           {dueLabel && (
@@ -190,10 +230,13 @@ function TaskRow({ task, onComplete, onReopen, onDelete }: {
               {dueLabel}{task.isOverdue && !done ? ' · overdue' : ''}
             </span>
           )}
+          {recurring && <span title={`Repeats ${task.recurrence.toLowerCase()}`}>🔁 {task.recurrence}</span>}
+          {task.reminderAt && <span title={`Reminder ${new Date(task.reminderAt).toLocaleString()}`}>🔔 {new Date(task.reminderAt).toLocaleDateString()}</span>}
           {task.tags.map(tag => <span key={tag} className="chip" style={{ background: 'var(--surface-2)' }}>#{tag}</span>)}
-          {task.subTasks.length > 0 && <span>{task.subTasks.filter(s => s.isCompleted).length}/{task.subTasks.length} subtasks</span>}
+          {task.subTasks.length > 0 && <span>{subDone}/{task.subTasks.length} subtasks</span>}
         </div>
       </div>
+      <button className="icon-btn" title="Duplicate task" aria-label="Duplicate task" onClick={() => onDuplicate(task)}>⧉</button>
       <button className="icon-btn" title="Delete task" aria-label="Delete task" onClick={() => onDelete(task)}>🗑</button>
     </div>
   )

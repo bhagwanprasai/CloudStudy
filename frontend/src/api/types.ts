@@ -98,6 +98,40 @@ export interface CalendarEventInput {
   recurrenceInterval?: number
 }
 
+export interface EventDto {
+  id: string
+  title: string
+  description: string | null
+  location: string | null
+  start: string
+  end: string
+  isAllDay: boolean
+  color: EventColor
+  reminderMinutesBefore: number | null
+  recurrence: string
+  recurrenceInterval: number
+  recurrenceEndDate: string | null
+  source: EventSource
+  taskId: string | null
+  taskStatus: string | null
+  taskPriority: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface TimeSlot {
+  start: string
+  end: string
+  minutes: number
+}
+
+export interface Conflict {
+  first: Occurrence
+  second: Occurrence
+  overlapStart: string
+  overlapEnd: string
+}
+
 export type NoteColor = 'Default' | 'Red' | 'Orange' | 'Yellow' | 'Green' | 'Blue' | 'Purple' | 'Gray'
 
 export interface Note {
