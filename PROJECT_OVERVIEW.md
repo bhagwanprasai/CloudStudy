@@ -1,3 +1,5 @@
+> **Update (2026-12-12):** this file is the original snapshot. Since then: the AWS/Floci SNS+SQS bus was replaced by a transactional outbox with direct HTTP delivery to CalendarService (no broker required), the single-machine Docker Compose stack was consolidated to one Postgres instance, a React SPA now ships and is served by the gateway, and `scripts/install.sh` provides one-command install. See README.md for the current picture.
+
 # Productivity Suite: Project Overview
 
 This document is based on reading every file in the repository (snapshot taken 2026-10-13, at commit `5d4b201`, *"Initial commit: microservices scaffold, working AuthService"*). It covers what the project is for, what the development environment looks like, what exists so far, and the gaps between the plan and the code.

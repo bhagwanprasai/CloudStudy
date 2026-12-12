@@ -54,3 +54,4 @@ logs/
 # ===== Local AI tool configs (machine-specific) =====
 .claude/
 .codex/
+backups/

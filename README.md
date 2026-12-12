@@ -1,45 +1,57 @@
-# Productivity Suite — Cloud-Native Microservices
+# Productivity Suite — Self-Hosted, One Command
 
-A full-stack productivity application (calendar, task scheduler, Pomodoro timer, quick notes) built as a **cloud-native microservices system**, designed to mirror real-world distributed architecture patterns rather than a single monolithic app.
+A full-stack productivity app (calendar, task scheduler, Pomodoro timer, quick notes) that runs entirely on your own machine. One Docker Compose file, one command, one port — or run the pieces by hand while developing.
 
-This project is being built incrementally and documented as part of an active learning process in ASP.NET Core, distributed systems, and AWS deployment patterns (via [Floci](https://github.com/floci-io/floci), a local AWS emulator).
+Built as a microservices system to mirror real-world distributed architecture patterns, while still being trivially self-hostable on a laptop, a NUC, or a small VPS.
 
----
+## Quick start
+
+**Prerequisite:** [Docker](https://docs.docker.com/get-docker/) with the compose plugin. That's it — the .NET SDK is only needed for development.
+
+```bash
+./scripts/install.sh   # generates secrets into .env (first run), builds, starts, waits for health
+```
+
+Then open **http://localhost:5000** — register an account and you're in.
+
+- Data lives in a single Docker volume (`pgdata`); back it up with `scripts/backup.sh`
+- Stop with `docker compose down` (data is kept), wipe with `docker compose down -v`
+- Change the public port: set `GATEWAY_PORT` in `.env`
+- Prefer doing it manually? `docker compose up -d --build` works too — without a `.env` it uses clearly-marked dev defaults
 
 ## Architecture
 
-Each feature is an independently deployable ASP.NET Core Web API microservice, with its own database — no service reaches into another's data directly.
+Each feature is an independently deployable ASP.NET Core Web API microservice, with its own database. The web UI is a React SPA served by the gateway; in production everything comes from one origin (no CORS, no separate static host).
 
 ```
-                         ┌─────────────────────────────────────────┐
-  React frontend ──────► │ ApiGateway (YARP)  :5000                │  JWT check, CORS, rate limits,
-  (planned)              │ /api/* routes · /hubs/* WebSockets      │  correlation ids, health, docs
-                         └──┬──────────┬──────────┬────────┬──────┬┘
-                            ▼          ▼          ▼        ▼      ▼
-                          Auth       Tasks    Calendar   Notes  Pomodoro ── SignalR live timer
-                           │          │  ▲       ▲  │       │      │
-                        Postgres  Postgres│      │ Postgres Postgres Postgres
-                                      │   │      │
-                              outbox ─┘   └ SNS ─┴ SQS  (Floci: task-events → calendar-task-events)
+  Browser ──► ApiGateway :5000 ── React SPA (static files) + /api/* + /hubs/*
+                 │   JWT check at the edge, rate limiting, aggregated /health
+                 ▼
+   ┌──────────┬─────────┼───────────┬─────────┬─────────────┐
+   ▼          ▼         ▼           ▼         ▼             ▼
+ Auth      Tasks    Calendar      Notes   Pomodoro ── SignalR live timer
+   │          │          ▲          │         │
+   └──────────┴──────────┴──────────┴─────────┘
+              One PostgreSQL instance, one database per service
 ```
 
-| Service | Port | Responsibility |
+| Service | Port (host dev) | Responsibility |
 |---|---|---|
-| **ApiGateway** | 5000 | Single entry point (YARP reverse proxy): routing, edge JWT validation, CORS, rate limiting, aggregated `/health`, one Scalar page for every API |
+| **ApiGateway** | 5000 | Serves the SPA, routes `/api/*` and `/hubs/*` (YARP), edge JWT validation, CORS, rate limiting, aggregated `/health`, one Scalar page for every API |
 | **AuthService** | 5001 | Register, login (with lockout), JWT access tokens, rotating refresh tokens, logout / logout-all, profile, change password |
 | **TaskService** | 5002 | Tasks with priority, status, start/due dates, recurrence, reminders, subtasks, tags, archive; filtering, sorting, paging, today/upcoming/overdue views, stats. Publishes task events |
 | **CalendarService** | 5003 | Calendar events with recurrence, range/agenda views, conflict detection, free-slot finder. **Mirrors scheduled tasks automatically** from TaskService events |
 | **NotesService** | 5004 | Markdown notes with colours, tags, pinning, archive, trash (30-day auto purge), Postgres full-text search, optional task link |
 | **PomodoroService** | 5005 | Server-side timer (start/pause/resume/complete/cancel), per-user settings, focus → short/long break cycle, auto-completion and auto-start, stats and streaks, **SignalR** live updates across devices |
 
-Shared code lives in `shared/BuildingBlocks` (JWT validation, service defaults, AWS messaging setup, event contracts).
+Shared code lives in `shared/BuildingBlocks` (JWT validation, service defaults, event contracts).
 
 ### Communication
 
-- **Synchronous:** the frontend calls REST endpoints through the gateway.
-- **Asynchronous:** TaskService writes events (`TaskCreated`, `TaskUpdated`, `TaskRescheduled`, `TaskCompleted`, `TaskDeleted`) to an **outbox table** in the same transaction as the change. A background publisher sends them to the `task-events` **SNS** topic. CalendarService consumes them from its **SQS** queue (with a dead-letter queue after 5 failures) and places, moves or hides the task on the calendar.
-  - Delivery is at-least-once, and the consumer is idempotent and tolerates messages arriving out of order: each entry stores the timestamp of the last event applied, and older events are ignored.
-  - If Floci is down, events wait in the outbox and are delivered once it comes back.
+- **Synchronous:** the SPA calls REST endpoints through the gateway; service-to-service calls are authenticated with a shared internal token.
+- **Asynchronous:** TaskService writes events (`TaskCreated`, `TaskUpdated`, `TaskRescheduled`, `TaskCompleted`, `TaskDeleted`) to an **outbox table** in the same transaction as the change. A background publisher **POSTs them to CalendarService's internal endpoint** (`/internal/task-events`, shared-secret header). CalendarService applies them idempotently. Delivery is at-least-once: if CalendarService is down, events wait in the outbox and are delivered once it's back.
+  - Consumers are idempotent and tolerate out-of-order delivery: each calendar entry stores the timestamp of the last applied event, and older events are ignored.
+  - No external broker required — works on a single machine with zero extra infrastructure. The outbox pattern keeps the door open for a real broker later.
 
 ### Auth flow
 
@@ -47,37 +59,49 @@ AuthService issues HS256 JWTs (`sub` = user id) valid for 60 minutes, plus a 14-
 - **Refresh tokens:** stored only as SHA-256 hashes and rotated on every use. Presenting a token that was already rotated revokes all of that user's sessions.
 - **Validation:** every service, and the gateway, validates JWTs with the same key, issuer and audience.
 - **SignalR:** the client passes the token as `?access_token=` (`/hubs/pomodoro`).
+- **SPA session:** the SPA keeps tokens in `localStorage`, refreshes transparently on 401 (single-flight), and signs out on unrecoverable auth failure.
 
 ---
 
 ## Tech Stack
 
+- **Frontend:** React 18 + TypeScript, Vite, React Router, SignalR client
 - **Backend:** ASP.NET Core (.NET 10), EF Core 10 + Npgsql, ASP.NET Core Identity, JWT bearer auth, SignalR, YARP
-- **Database:** PostgreSQL 16, one per service
-- **Messaging:** AWS SNS + SQS (AWS SDK v4), emulated locally with [Floci](https://github.com/floci-io/floci)
-- **API docs:** OpenAPI + [Scalar](https://scalar.com), aggregated at the gateway
-- **Containers:** one multi-stage `Dockerfile` for all services, `docker-compose.yaml` for the whole stack
-- **Frontend:** React + TypeScript (planned)
+- **Database:** PostgreSQL 16 — a single instance with one database per service
+- **API docs:** OpenAPI + [Scalar](https://scalar.com), aggregated at the gateway (Development only)
+- **Containers:** one multi-stage `Dockerfile` for everything (`node` stage builds the SPA, `aspnet` runtime serves it), `docker-compose.yaml` for the whole stack
+- **CI-ready:** `scripts/smoke-test.sh` runs 42 end-to-end checks through the gateway
 
 ---
 
 ## Running it
 
-**Prerequisites:** .NET 10 SDK, Docker, and `curl` + `jq` for the smoke test.
-
-### Option A: everything in Docker
+### Quick start (single device)
 
 ```bash
-docker compose --profile apps up -d --build
-# Gateway:  http://localhost:5000      Docs: http://localhost:5000/scalar
+./scripts/install.sh
+```
+
+This creates `.env` with freshly generated secrets (JWT key, internal service token, Postgres passwords) on first run, builds the images, starts the stack and waits for `/health`. Open **http://localhost:5000**.
+
+Useful commands:
+
+```bash
+docker compose logs -f        # follow logs
+docker compose ps             # status
+scripts/backup.sh             # pg_dumpall into ./backups/
+docker compose down           # stop, keep data
+docker compose down -v        # stop and DELETE all data
 ```
 
 Migrations run automatically on startup (`Database__MigrateOnStartup=true`).
 
-### Option B: infrastructure in Docker, services with `dotnet run` (best for debugging in Rider)
+### Developing (services on the host, database in Docker)
+
+**Prerequisites:** .NET 10 SDK, Docker, Node.js 22 (for the frontend), `curl` + `jq` for the smoke test.
 
 ```bash
-docker compose up -d          # 5 Postgres databases + Floci
+docker compose -f docker-compose.yaml -f docker-compose.dev.yaml up -d db   # Postgres on localhost:5432
 for s in AuthService TaskService CalendarService NotesService PomodoroService; do
   dotnet ef database update --project services/$s
 done
@@ -85,19 +109,37 @@ scripts/run-all.sh            # starts all 6 services, waits for /health (logs i
 scripts/run-all.sh stop
 ```
 
+For frontend work with hot reload, run Vite alongside the backend — it proxies `/api` and `/hubs` to the gateway on :5000:
+
+```bash
+cd frontend && npm install && npm run dev   # http://localhost:5173
+```
+
+The SPA is also built into the gateway image, so `http://localhost:5000` serves it without any Node tooling.
+
 ### Verify
 
 ```bash
 scripts/smoke-test.sh         # 42 end-to-end checks through the gateway, task → calendar sync included
 ```
 
-`services/ApiGateway/ApiGateway.http` has ready-made requests for Rider/VS Code.
+`services/ApiGateway/ApiGateway.http` has ready-made requests for Rider/VS Code. In Development, Scalar docs are at `http://localhost:5000/scalar`.
 
-| Container | Host port |
+### Configuration
+
+All settings have development defaults; nothing secret needs to be set for a local run. For anything else, copy `.env.example` to `.env` (or run `scripts/install.sh`) and set:
+
+| Variable | Purpose |
 |---|---|
-| authservice-db / taskservice-db / calendarservice-db / notesservice-db / pomodoroservice-db | 5432 / 5433 / 5434 / 5435 / 5436 |
-| floci (SNS/SQS) | 4566 (conflicts with another Floci on the same port, so stop that one first) |
-| api-gateway (apps profile) | 5000 |
+| `JWT_KEY` | HMAC key signing access tokens (32+ chars) |
+| `INTERNAL_TOKEN` | Shared secret for TaskService → CalendarService calls |
+| `POSTGRES_PASSWORD` + `*_DB_PASSWORD` | Postgres superuser and per-service database passwords |
+| `GATEWAY_PORT` | Host port the UI/API is published on (default 5000) |
+
+| Service | Container port | Host port (dev profile only) |
+|---|---|---|
+| PostgreSQL (all databases) | 5432 | 5432 with `docker-compose.dev.yaml` |
+| api-gateway | 8080 | 5000 |
 
 ---
 
@@ -175,17 +217,23 @@ Hub messages (server → client): `TimerUpdated` (session or `null`) and `Sessio
 ```
 productivity_cloud/
 ├── ProductivitySuite.slnx
-├── Dockerfile                  # builds any service: --build-arg SERVICE=TaskService
-├── docker-compose.yaml         # DBs + Floci; --profile apps adds every service
+├── Dockerfile                  # builds every service; the gateway image also bakes in the SPA
+├── docker-compose.yaml         # the whole stack: db + 6 services; docker compose up -d
+├── docker-compose.dev.yaml     # dev override: publishes Postgres on localhost:5432
+├── docker/postgres/init.sh     # creates the per-service databases and roles
+├── .env.example                # secret template (install.sh generates a real .env)
+├── frontend/                   # React + TypeScript SPA (Vite)
 ├── scripts/
-│   ├── run-all.sh              # run every service locally
-│   └── smoke-test.sh           # end-to-end checks through the gateway
-├── shared/BuildingBlocks/      # JWT, service defaults, AWS messaging, event contracts
+│   ├── install.sh              # one-command install (secrets, build, up, health wait)
+│   ├── backup.sh               # pg_dumpall → ./backups/
+│   ├── run-all.sh              # run every service locally without Docker
+│   └── smoke-test.sh           # 42 end-to-end checks through the gateway
+├── shared/BuildingBlocks/      # JWT, service defaults, task event contracts
 └── services/
-    ├── ApiGateway/             # YARP config in appsettings.json
+    ├── ApiGateway/             # YARP config in appsettings.json, serves the SPA from wwwroot
     ├── AuthService/            # Identity, TokenService, refresh tokens
-    ├── TaskService/            # TaskItemService, OutboxPublisher
-    ├── CalendarService/        # EventService, TaskEventConsumer/Handler
+    ├── TaskService/            # TaskItemService, OutboxPublisher (HTTP delivery)
+    ├── CalendarService/        # EventService, TaskEventHandler, /internal/task-events
     ├── NotesService/           # NoteService, TrashPurger
     └── PomodoroService/        # TimerService, StatsService, SessionCompleter, PomodoroHub
 ```
@@ -199,23 +247,24 @@ productivity_cloud/
 3. ~~TaskService: full CRUD, own database~~
 4. ~~API Gateway~~
 5. ~~NotesService~~
-6. ~~Event bus wiring (Floci SNS/SQS) between Task → Calendar~~
-7. ~~CalendarService: CRUD + event-driven task sync~~
+6. ~~Event bus wiring between Task → Calendar~~ (now a transactional outbox with HTTP delivery — no broker needed)
+7. ~~CalendarService: CRUD + task sync~~
 8. ~~PomodoroService: session tracking, live timer via SignalR~~
-9. React frontend: auth flow + UI for all four features
-10. ~~Dockerize all services~~
-11. Deploy via ECR → ECS → ALB pattern (same pipeline used in [Airwriting](https://github.com/bhagwanprasai/Airwriting))
+9. ~~React frontend: auth flow + UI for all four features~~ (served by the gateway)
+10. ~~Dockerize everything~~ — single-compose, single-volume, one-command install
+11. Deploy to a real VPS / ECS (same images) — anything that runs Docker works
 
-**Known gaps before production:**
-- Secrets (DB passwords, `Jwt:Key`) are dev placeholders in `appsettings.json`. Move them to user-secrets locally and to Secrets Manager or env vars on ECS.
-- No automated unit or integration test projects yet; only `scripts/smoke-test.sh`.
+**Known gaps before real-world exposure:**
+- Terminate TLS in front (Caddy, Traefik, nginx, or your cloud LB); the stack speaks plain HTTP.
+- No automated unit/integration test projects yet; only `scripts/smoke-test.sh`.
 - Reminders are stored but nothing sends notifications.
 - Deleting a user doesn't yet remove their data in the other services (needs a `UserDeleted` event).
 - Calendar recurrence has no per-occurrence exceptions ("edit just this one").
 - `OutboxPublisher` and `SessionCompleter` assume one instance per service. Scaling out needs row locking (`FOR UPDATE SKIP LOCKED`) or leader election.
+- The single Postgres instance is a single point of failure — fine for one machine; use managed Postgres or a standby if it matters to you.
 
 ---
 
 ## Why Microservices for a Productivity App?
 
-This project intentionally over-engineers a "simple" productivity app into a distributed system to practice patterns directly relevant to cloud/DevOps roles: service isolation, independent databases, async event-driven communication, and container-based deployment — the same patterns used in production systems at scale, just applied to a smaller, understandable domain.
+This project deliberately over-engineers a "simple" productivity app into a distributed system to practice patterns directly relevant to cloud/DevOps roles: service isolation, independent databases, async event-driven communication and container-based deployment — the same patterns used in production systems at scale, applied to a small, understandable domain. It runs comfortably on one machine, but nothing stops you putting each piece behind a load balancer later.
