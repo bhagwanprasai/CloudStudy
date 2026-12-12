@@ -62,8 +62,27 @@ var serveSpa = File.Exists(spaIndex);
 if (serveSpa)
 {
     app.UseDefaultFiles(new DefaultFilesOptions { DefaultFileNames = ["index.html"] });
-    app.UseStaticFiles();
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        OnPrepareResponse = ctx =>
+        {
+            // Vite fingerprints /assets/*, so they can be cached forever; HTML must always revalidate
+            ctx.Context.Response.Headers.CacheControl =
+                ctx.Context.Request.Path.StartsWithSegments("/assets")
+                    ? "public, max-age=31536000, immutable"
+                    : "no-cache";
+        }
+    });
 }
+
+// Baseline security headers for everything the gateway emits
+app.Use(async (context, next) =>
+{
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers["X-Frame-Options"] = "DENY";
+    context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    await next();
+});
 
 // Tag every request so one call can be traced through each service's logs
 app.Use(async (context, next) =>
@@ -144,9 +163,12 @@ if (serveSpa)
         if (isBackendPath)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
+            context.Response.ContentType = "application/json";
+            await context.Response.WriteAsJsonAsync(new { error = "Not found" });
             return;
         }
         context.Response.ContentType = "text/html; charset=utf-8";
+        context.Response.Headers.CacheControl = "no-cache";
         await context.Response.SendFileAsync(spaIndex);
     });
 }

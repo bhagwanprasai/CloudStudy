@@ -30,7 +30,8 @@ export default function TasksPage() {
       } else if (tab === 'upcoming') {
         items = await api<Task[]>(`/api/tasks/upcoming?days=7&tz=${encodeURIComponent(tz)}`)
       } else if (tab === 'overdue') {
-        items = await api<Task[]>('/api/tasks/overdue')
+        const page = await api<PagedResult<Task>>('/api/tasks/overdue?pageSize=100')
+        items = page.items
       } else {
         const params = new URLSearchParams({ pageSize: '100', sortBy: 'dueDate' })
         if (tab === 'done') params.set('status', 'Done')

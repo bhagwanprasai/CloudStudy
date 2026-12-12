@@ -29,6 +29,11 @@ COPY services/${SERVICE}/ services/${SERVICE}/
 RUN dotnet publish services/${SERVICE}/${SERVICE}.csproj -c Release -o /app --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
+# libgssapi_krb5: Npgsql probes GSSAPI on startup and logs a scary (but harmless)
+# error when it is missing — install it so logs stay clean
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgssapi-krb5-2 \
+    && rm -rf /var/lib/apt/lists/*
 ARG SERVICE
 ENV ASPNETCORE_HTTP_PORTS=8080 \
     SERVICE_DLL=${SERVICE}.dll

@@ -2,6 +2,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useAuth } from './auth/AuthContext'
 import Layout from './components/Layout'
+import ErrorBoundary from './components/ErrorBoundary'
 import LoginPage from './pages/LoginPage'
 import TasksPage from './pages/TasksPage'
 import CalendarPage from './pages/CalendarPage'
@@ -20,6 +21,7 @@ export default function App() {
   const { user, loading } = useAuth()
 
   return (
+    <ErrorBoundary>
     <Routes>
       <Route
         path="/login"
@@ -37,7 +39,8 @@ export default function App() {
         <Route path="/notes" element={<NotesPage />} />
         <Route path="/pomodoro" element={<PomodoroPage />} />
       </Route>
-      <Route path="*" element={<Navigate to="/tasks" replace />} />
-    </Routes>
+        <Route path="*" element={<Navigate to="/tasks" replace />} />
+      </Routes>
+    </ErrorBoundary>
   )
 }
