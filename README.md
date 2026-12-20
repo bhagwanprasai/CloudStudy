@@ -2,6 +2,8 @@
 
 A full-stack productivity app (calendar, task scheduler, Pomodoro timer, quick notes) that runs entirely on your own machine. One Docker Compose file, one command, one port — or run the pieces by hand while developing.
 
+The React UI covers the full backend surface: a task editor modal (subtasks, recurrence, reminders, tags), month/week/day calendar views with drag-to-reschedule, conflicts and free slots, markdown notes with preview and task linking, and the live Pomodoro timer — in light or dark mode (follows your OS preference, toggle persisted, no flash on load).
+
 Built as a microservices system to mirror real-world distributed architecture patterns, while still being trivially self-hostable on a laptop, a NUC, or a small VPS.
 
 ## Quick start
@@ -37,8 +39,8 @@ Each feature is an independently deployable ASP.NET Core Web API microservice, w
 
 | Service | Port (host dev) | Responsibility |
 |---|---|---|
-| **ApiGateway** | 5000 | Serves the SPA, routes `/api/*` and `/hubs/*` (YARP), edge JWT validation, CORS, rate limiting, aggregated `/health`, one Scalar page for every API |
-| **AuthService** | 5001 | Register, login (with lockout), JWT access tokens, rotating refresh tokens, logout / logout-all, profile, change password |
+| **ApiGateway** | 5000 | Serves the SPA, routes `/api/*` and `/hubs/*` (YARP), edge JWT validation, CORS, rate limiting, aggregated `/health`, one Scalar page for every API; security headers (`nosniff`, `DENY` framing, referrer policy), JSON 404s for unknown backend paths, immutable caching for hashed `/assets/*` and `no-cache` for the HTML shell |
+| **AuthService** | 5001 | Register, login (with lockout), JWT access tokens, rotating refresh tokens, logout / logout-all, profile, change password. Passwords need 8+ chars with upper, lower and a digit — no mandatory symbol |
 | **TaskService** | 5002 | Tasks with priority, status, start/due dates, recurrence, reminders, subtasks, tags, archive; filtering, sorting, paging, today/upcoming/overdue views, stats. Publishes task events |
 | **CalendarService** | 5003 | Calendar events with recurrence, range/agenda views, conflict detection, free-slot finder. **Mirrors scheduled tasks automatically** from TaskService events |
 | **NotesService** | 5004 | Markdown notes with colours, tags, pinning, archive, trash (30-day auto purge), Postgres full-text search, optional task link |
@@ -60,16 +62,27 @@ AuthService issues HS256 JWTs (`sub` = user id) valid for 60 minutes, plus a 14-
 - **Validation:** every service, and the gateway, validates JWTs with the same key, issuer and audience.
 - **SignalR:** the client passes the token as `?access_token=` (`/hubs/pomodoro`).
 - **SPA session:** the SPA keeps tokens in `localStorage`, refreshes transparently on 401 (single-flight), and signs out on unrecoverable auth failure.
+- **Password policy:** 8+ characters with upper and lower case and a digit; no mandatory symbol (NIST-friendly). Registration errors surface the actual per-field messages, not a generic validation title.
+
+### Frontend (the SPA)
+
+React 18 + TypeScript + Vite, served by the gateway from `wwwroot` in production (Vite dev server on :5173 proxies `/api` and `/hubs` to the gateway when developing). Every backend capability is reachable from the UI:
+
+- **Tasks** (`/tasks`): All / Today / Upcoming / Overdue / Done tabs, quick-add, and a full edit modal on click — title, description, priority, status, start/due dates, tags, reminder, recurrence (daily–yearly with interval and end date), and a subtask checklist (add/toggle/delete). Duplicate, delete confirmation, 🔗/🔔/🔁 badges for linked notes, reminders and recurrence; completing a recurring task toasts about the next auto-created occurrence.
+- **Calendar** (`/calendar`): Month, week and day views. Week/day use an hour grid with overlap-aware layout and an all-day strip; month is droppable too. Drag a manual event to reschedule it (synced task entries and recurring series prompt you to edit the source instead). Today/prev/next navigation, a conflict banner from `/conflicts`, and a free-slot panel in day view that prefills the event form.
+- **Notes** (`/notes`): Active / Archived / Trash views, search, colours, tags, pin/unpin, archive, restore, permanent delete. Write/Preview toggle renders markdown (`marked` + DOMPurify sanitisation). Notes can link to an open task (dropdown in the editor); linked notes show in the task editor and open via deep link `/notes?note=<id>`.
+- **Pomodoro** (`/pomodoro`): Timer ring with start/pause/resume/complete/cancel, per-user settings, stats, daily-goal progress, 7-day chart and streaks; live updates over SignalR across devices.
+- **Theme & polish:** Light/dark via CSS custom properties — OS preference on first visit, manual sidebar toggle persisted to `localStorage` (`ps.theme`), applied before first paint by an inline script in `index.html` (no flash). Self-hosted Roboto (400/500/700 via `@fontsource/roboto`, no external requests) and a Material-style touch ripple on buttons, nav items, tabs and calendar chips (`frontend/src/ripple.ts`). A global `ErrorBoundary` shows a recovery screen instead of a blank page if rendering ever throws.
 
 ---
 
 ## Tech Stack
 
-- **Frontend:** React 18 + TypeScript, Vite, React Router, SignalR client
+- **Frontend:** React 18 + TypeScript, Vite, React Router 7, SignalR client, `marked` + DOMPurify (markdown notes), self-hosted Roboto via `@fontsource/roboto`; light/dark themes with CSS custom properties
 - **Backend:** ASP.NET Core (.NET 10), EF Core 10 + Npgsql, ASP.NET Core Identity, JWT bearer auth, SignalR, YARP
 - **Database:** PostgreSQL 16 — a single instance with one database per service
 - **API docs:** OpenAPI + [Scalar](https://scalar.com), aggregated at the gateway (Development only)
-- **Containers:** one multi-stage `Dockerfile` for everything (`node` stage builds the SPA, `aspnet` runtime serves it), `docker-compose.yaml` for the whole stack
+- **Containers:** one multi-stage `Dockerfile` for everything (`node` stage builds the SPA, `aspnet` runtime serves it — with `libgssapi-krb5` baked in so Npgsql startup logs stay clean), `docker-compose.yaml` for the whole stack
 - **CI-ready:** `scripts/smoke-test.sh` runs 42 end-to-end checks through the gateway
 
 ---
@@ -152,7 +165,7 @@ All routes go through the gateway at `http://localhost:5000`. Everything except 
 
 | Method | Route | |
 |---|---|---|
-| POST | `/register`, `/login` | Returns `token`, `expiresAt`, `refreshToken`, `user`. 5 failed logins → 5-minute lockout (423) |
+| POST | `/register`, `/login` | Returns `token`, `expiresAt`, `refreshToken`, `user`. Passwords: 8+ chars with upper, lower and a digit (no mandatory symbol). 5 failed logins → 5-minute lockout (423) |
 | POST | `/refresh` | Rotates the refresh token |
 | POST | `/logout` · `/logout-all` | Revoke one / every refresh token |
 | GET / PUT | `/me` | Profile |
@@ -223,6 +236,14 @@ productivity_cloud/
 ├── docker/postgres/init.sh     # creates the per-service databases and roles
 ├── .env.example                # secret template (install.sh generates a real .env)
 ├── frontend/                   # React + TypeScript SPA (Vite)
+│   ├── index.html              # pre-paint theme script (saved/OS preference, no flash)
+│   └── src/
+│       ├── pages/              # Login, Tasks, Calendar (month/week/day + drag), Notes, Pomodoro
+│       ├── components/         # Layout (sidebar + theme toggle), TaskEditModal, Markdown, ErrorBoundary
+│       ├── api/                # typed client (transparent 401 refresh) + DTO types
+│       ├── auth/AuthContext.tsx
+│       ├── theme.ts            # light/dark helpers (localStorage `ps.theme`)
+│       └── ripple.ts           # Material-style touch ripple for buttons/nav/tabs/calendar chips
 ├── scripts/
 │   ├── install.sh              # one-command install (secrets, build, up, health wait)
 │   ├── backup.sh               # pg_dumpall → ./backups/
@@ -252,7 +273,11 @@ productivity_cloud/
 8. ~~PomodoroService: session tracking, live timer via SignalR~~
 9. ~~React frontend: auth flow + UI for all four features~~ (served by the gateway)
 10. ~~Dockerize everything~~ — single-compose, single-volume, one-command install
-11. Deploy to a real VPS / ECS (same images) — anything that runs Docker works
+11. ~~Harden gateway & fix UI crashes~~ — security headers, JSON 404s, asset caching, global `ErrorBoundary`, fixed Overdue tab (`PagedResult` handling); 42/42 smoke + load/outage checks verified
+12. ~~Dark mode~~ — OS-preference detection, manual toggle, persisted, applied before first paint
+13. ~~Surface backend capabilities in the UI~~ — task edit modal (subtasks/recurrence/reminders), calendar week/day views with drag-to-reschedule, conflict banner and free slots, markdown note preview with task linking
+14. ~~Material polish~~ — self-hosted Roboto, touch ripple on interactive elements
+15. Deploy to a real VPS / ECS (same images) — anything that runs Docker works
 
 **Known gaps before real-world exposure:**
 - Terminate TLS in front (Caddy, Traefik, nginx, or your cloud LB); the stack speaks plain HTTP.
