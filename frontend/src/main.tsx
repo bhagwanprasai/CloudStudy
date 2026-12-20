@@ -3,7 +3,13 @@ import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import App from './App'
 import { AuthProvider } from './auth/AuthContext'
+import { initRipples } from './ripple'
+import '@fontsource/roboto/latin-400.css'
+import '@fontsource/roboto/latin-500.css'
+import '@fontsource/roboto/latin-700.css'
 import './index.css'
+
+initRipples()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
