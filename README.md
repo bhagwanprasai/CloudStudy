@@ -324,12 +324,20 @@ productivity_cloud/
 20. ~~Single-deployment mode~~ — `SINGLE_USER=true` default: seeded local user, no login screen, self-healing sessions (`SINGLE_USER=false` for multi-user)
 21. ~~Unified task composer~~ — one form for plain tasks, recurring tasks, and routines (weekday schedule inline); clickable/editable task rows; Routines tab differentiates templates + instances from normal tasks
 22. ~~Home dashboard~~ — today summary (schedule, due/overdue, focus vs goal), tomorrow preview (tasks/calendar/reviews/workouts/routines), study + workout cards, recent notes, and weather (Open-Meteo, no API key)
-23. Local-AI module (next — see below)
-24. Deploy to a real VPS / ECS (same images) — anything that runs Docker works
+23. ~~Design foundation + analytics + gamification~~ (Phase 1) — Inter/Newsreader type system, motion utilities, analytics series endpoints, custom SVG charts, weighted Productivity Score with S–F grades, Insights page, daily quote, XP/levels/badges
+24. ~~De-formed editors + shell~~ (Phase B) — grouped sidebar + mobile bottom nav, smart composer (`tomorrow 9am #work !high` → chips), inline title editing, Ctrl/Cmd+K command palette
+25. ~~Gamification surfaces~~ (Phase C) — level/XP curve, 8 badges with progress, estimated score-history sparkline on Insights
+26. ~~Interop & install~~ (Phase D/E-lite) — PWA manifest (installable), browser-notification task reminders, iCalendar export (`/api/calendar/export.ics`, ⬇ .ics in the calendar)
+27. Local-AI module (next — see below)
+28. Deploy to a real VPS / ECS (same images) — anything that runs Docker works
 
 ### Next up (things to do)
 
 - **Local-AI module (`--profile ai`)**: an `AiService` facade speaking the OpenAI-compatible chat API, so the endpoint is bring-your-own — bundled Ollama sidecar (tiny default model, e.g. `qwen2.5:3b`, pulled into a volume on first run) or any local/cloud endpoint via `AI_BASE_URL`/`AI_API_KEY` + per-task model env vars (`AI_MODEL_DEFAULT`, `AI_MODEL_STRUCTURED`, …). First features, all draft-and-confirm: note summarize + extract action items → tasks, Feynman gap-check after Pomodoro sessions, quiz/flashcard generation from notes; embeddings-based semantic grading later. AI-off must degrade gracefully (buttons disabled, nothing breaks).
+- **IntegrationsService** (`--profile integrations`): provider registry + per-user subscriptions, HMAC-signed outgoing webhooks with retry/delivery log, and notification channels (ntfy/Telegram/email/push) once a channel is chosen. Browser-notification reminders already ship on the Home page.
+- **Calendar sync**: CalDAV and Google/Microsoft OAuth (needs app credentials + an encrypted token vault); ICS export is already available.
+- **Import/export**: CSV/ICS task import, Anki flashcards, notes as Markdown zip.
+- **OIDC login** for multi-user deployments (Authelia/Authentik/Google) and Web Push for notifications when the app is closed.
 - **Flashcard decks in StudyService**: persisted decks/quiz history on top of today's review cards.
 - **Unit/integration test projects** (xUnit per service) beyond the smoke script; CI wiring.
 - **Reminder delivery**: reminders are stored today — send them (browser notifications first, then email/webhook).

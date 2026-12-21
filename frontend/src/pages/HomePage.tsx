@@ -73,6 +73,8 @@ export default function HomePage() {
   const [routineTemplates, setRoutineTemplates] = useState<Routine[]>([])
   const [weather, setWeather] = useState<WeatherData | null>(null)
   const [weatherBusy, setWeatherBusy] = useState(false)
+  const [notifyPermission, setNotifyPermission] = useState<NotificationPermission | 'unsupported'>(
+    typeof Notification === 'undefined' ? 'unsupported' : Notification.permission)
   const [workoutStats, setWorkoutStats] = useState<WorkoutStats | null>(null)
   const [plannedWorkouts, setPlannedWorkouts] = useState<WorkoutSession[]>([])
   const [taskAnalytics, setTaskAnalytics] = useState<TaskAnalytics | null>(null)
@@ -179,6 +181,44 @@ export default function HomePage() {
 
   useEffect(() => { loadWeather() }, [loadWeather])
 
+  // Browser notifications for due task reminders while the app is open.
+  // Deduped per (task, reminderAt) in localStorage so each reminder fires once.
+  const REMINDED_KEY = 'ps.notifiedReminders'
+  useEffect(() => {
+    if (notifyPermission !== 'granted') return
+    function check() {
+      let seen: string[] = []
+      try { seen = JSON.parse(localStorage.getItem(REMINDED_KEY) ?? '[]') } catch { /* fresh */ }
+      const nowMs = Date.now()
+      const fresh: string[] = []
+      for (const t of todayTasks) {
+        if (!t.reminderAt || t.status === 'Done' || t.status === 'Cancelled') continue
+        const at = new Date(t.reminderAt).getTime()
+        const key = `${t.id}:${t.reminderAt}`
+        if (at > nowMs || at < nowMs - 60 * 60_000 || seen.includes(key)) continue
+        new Notification(`🔔 ${t.title}`, {
+          body: t.dueDate ? `Due ${new Date(t.dueDate).toLocaleString(undefined, { hour: '2-digit', minute: '2-digit' })}` : 'Task reminder',
+          tag: key,
+        })
+        fresh.push(key)
+      }
+      if (fresh.length) {
+        try {
+          localStorage.setItem(REMINDED_KEY, JSON.stringify([...seen, ...fresh].slice(-100)))
+        } catch { /* private mode */ }
+      }
+    }
+    check()
+    const id = setInterval(check, 60_000)
+    return () => clearInterval(id)
+  }, [notifyPermission, todayTasks])
+
+  async function enableNotifications() {
+    if (typeof Notification === 'undefined') return
+    const permission = await Notification.requestPermission()
+    setNotifyPermission(permission)
+  }
+
   async function useMyLocation() {
     if (!navigator.geolocation) return
     setWeatherBusy(true)
@@ -271,6 +311,12 @@ export default function HomePage() {
         <button className="btn btn-ghost" onClick={() => navigate('/pomodoro')}>◔ Start focus</button>
         {studyStats && <button className="btn btn-ghost" onClick={() => navigate('/study')}>🎓 Study</button>}
         {workoutStats && <button className="btn btn-ghost" onClick={() => navigate('/workout')}>🏋 Workout</button>}
+        {notifyPermission === 'default' && (
+          <button className="btn btn-ghost" onClick={enableNotifications} title="Get a browser notification when a task reminder is due">🔔 Enable reminders</button>
+        )}
+        {notifyPermission === 'denied' && (
+          <span className="muted" style={{ fontSize: 12, alignSelf: 'center' }}>🔕 Notifications blocked in the browser settings</span>
+        )}
       </div>
 
       {error && <div className="error-banner">{error}</div>}

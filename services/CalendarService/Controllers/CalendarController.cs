@@ -67,6 +67,16 @@ public class CalendarController : ControllerBase
             UserId, date, dayStart ?? new TimeOnly(9, 0), dayEnd ?? new TimeOnly(17, 0), durationMinutes, zone)));
     }
 
+    /// <summary>Download the next N days as an .ics file (import into Google Calendar, Apple Calendar, Thunderbird, …).</summary>
+    [HttpGet("export.ics")]
+    public async Task<IActionResult> ExportIcs([FromQuery] int days = 30)
+    {
+        if (days is < 1 or > 366)
+            return Invalid("days", "Days must be between 1 and 366.");
+        var ics = await _events.ExportIcsAsync(UserId, days);
+        return File(System.Text.Encoding.UTF8.GetBytes(ics), "text/calendar; charset=utf-8", "productivity-suite.ics");
+    }
+
     [HttpPost("events")]
     public async Task<ActionResult<EventDto>> Create(CreateEventDto dto)
         => await Validated(async () =>

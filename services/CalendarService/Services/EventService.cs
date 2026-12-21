@@ -185,6 +185,57 @@ public class EventService
         return true;
     }
 
+    /// <summary>Next N days (from now) as one iCalendar document, recurring events expanded.</summary>
+    public async Task<string> ExportIcsAsync(string userId, int days)
+    {
+        var from = Now;
+        var to = from.AddDays(days);
+        var occurrences = await GetOccurrencesAsync(userId, from, to);
+
+        var sb = new System.Text.StringBuilder();
+        void Line(string value) => sb.Append(value).Append("\r\n");
+
+        Line("BEGIN:VCALENDAR");
+        Line("VERSION:2.0");
+        Line("PRODID:-//Productivity Suite//Calendar//EN");
+        Line("CALSCALE:GREGORIAN");
+        Line("METHOD:PUBLISH");
+        Line("X-WR-CALNAME:Productivity Suite");
+
+        foreach (var o in occurrences)
+        {
+            Line("BEGIN:VEVENT");
+            Line($"UID:{o.EventId}-{o.Start.UtcDateTime:yyyyMMdd'T'HHmmss}@productivity-suite");
+            Line($"DTSTAMP:{Now.UtcDateTime:yyyyMMdd'T'HHmmss'Z'}");
+            if (o.IsAllDay)
+            {
+                // All-day DTEND is exclusive: the day after the start date.
+                Line($"DTSTART;VALUE=DATE:{o.Start.UtcDateTime:yyyyMMdd}");
+                Line($"DTEND;VALUE=DATE:{o.Start.UtcDateTime.Date.AddDays(1):yyyyMMdd}");
+            }
+            else
+            {
+                Line($"DTSTART:{o.Start.UtcDateTime:yyyyMMdd'T'HHmmss'Z'}");
+                Line($"DTEND:{o.End.UtcDateTime:yyyyMMdd'T'HHmmss'Z'}");
+            }
+            Line($"SUMMARY:{EscapeIcs(o.Title)}");
+            if (!string.IsNullOrWhiteSpace(o.Location))
+                Line($"LOCATION:{EscapeIcs(o.Location)}");
+            Line($"CATEGORIES:{o.Source}");
+            Line("END:VEVENT");
+        }
+
+        Line("END:VCALENDAR");
+        return sb.ToString();
+    }
+
+    private static string EscapeIcs(string value) => value
+        .Replace("\\", "\\\\")
+        .Replace(";", "\\;")
+        .Replace(",", "\\,")
+        .Replace("\r\n", "\\n")
+        .Replace("\n", "\\n");
+
     // ---------- Helpers ----------
 
     private IQueryable<CalendarEvent> Visible(string userId)

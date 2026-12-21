@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type DragEvent } from 'react'
-import { api, ApiError } from '../api/client'
+import { api, ApiError, getAccessToken } from '../api/client'
 import type { Occurrence, EventColor, EventDto, TimeSlot, Conflict } from '../api/types'
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -332,6 +332,25 @@ export default function CalendarPage() {
     reschedule(data, target)
   }
 
+  async function exportIcs() {
+    try {
+      const res = await fetch('/api/calendar/export.ics?days=60', {
+        headers: { Authorization: `Bearer ${getAccessToken() ?? ''}` },
+      })
+      if (!res.ok) throw new Error(`Export failed (${res.status})`)
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'productivity-suite.ics'
+      a.click()
+      URL.revokeObjectURL(url)
+      setToast('Exported the next 60 days as .ics')
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not export calendar')
+    }
+  }
+
   const today = startOfDay(new Date())
   const heading = view === 'month'
     ? cursor.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
@@ -445,6 +464,8 @@ export default function CalendarPage() {
           <strong style={{ minWidth: 190, textAlign: 'center' }}>{heading}</strong>
           <button className="btn btn-ghost" onClick={() => nav(1)} aria-label="Next">→</button>
           <button className="btn btn-ghost" onClick={() => setCursor(startOfDay(new Date()))}>Today</button>
+          <button className="btn btn-ghost" title="Download the next 60 days as an .ics file for any calendar app"
+            onClick={exportIcs}>⬇ .ics</button>
           <button className="btn btn-primary" onClick={() => {
             const d = startOfDay(cursor)
             setSelected(null)
