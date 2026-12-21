@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { api, ApiError } from '../api/client'
 import type { PagedResult, Routine, Task, TaskPriority, TaskStats } from '../api/types'
 import TaskEditModal from '../components/TaskEditModal'
+import { describeParsed, parseQuickTitle } from '../lib/taskParse'
 
 type Tab = 'all' | 'today' | 'upcoming' | 'overdue' | 'done' | 'routines'
 
@@ -12,6 +13,11 @@ const RECURRENCES = ['None', 'Daily', 'Weekly', 'Monthly', 'Yearly'] as const
 const DURATIONS = [15, 30, 45, 60, 90, 120, 240]
 const pad2 = (n: number) => String(n).padStart(2, '0')
 const localDateStr = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+const addMinutesToTime = (time: string, mins: number) => {
+  const [h, m] = time.split(':').map(Number)
+  const total = (((h * 60 + m + mins) % 1440) + 1440) % 1440
+  return `${pad2(Math.floor(total / 60))}:${pad2(total % 60)}`
+}
 
 export default function TasksPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -24,6 +30,8 @@ export default function TasksPage() {
   const [toast, setToast] = useState<string | null>(null)
   const [editing, setEditing] = useState<Task | null>(null)
   const [routines, setRoutines] = useState<Routine[]>([])
+  const [editingTitleId, setEditingTitleId] = useState<string | null>(null)
+  const [titleDraft, setTitleDraft] = useState('')
 
   // --- Task composer state (single form for tasks, recurring tasks, and routines) ---
   const [title, setTitle] = useState('')
@@ -32,6 +40,7 @@ export default function TasksPage() {
   const [endTime, setEndTime] = useState('09:30')
   const [allDay, setAllDay] = useState(false)
   const [priority, setPriority] = useState<TaskPriority>('Medium')
+  const [priorityTouched, setPriorityTouched] = useState(false)
   const [estimatedMinutes, setEstimatedMinutes] = useState(30)
   const [recurrence, setRecurrence] = useState<(typeof RECURRENCES)[number]>('None')
   const [recurrenceInterval, setRecurrenceInterval] = useState(1)
@@ -117,6 +126,45 @@ export default function TasksPage() {
     return () => clearTimeout(id)
   }, [toast])
 
+  function startTitleEdit(t: Task) {
+    setEditingTitleId(t.id)
+    setTitleDraft(t.title)
+  }
+
+  function cancelTitleEdit() {
+    setEditingTitleId(null)
+    setTitleDraft('')
+  }
+
+  async function saveTitleEdit(t: Task) {
+    const trimmed = titleDraft.trim()
+    if (!trimmed || trimmed === t.title) { cancelTitleEdit(); return }
+    try {
+      await api(`/api/tasks/${t.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          title: trimmed,
+          description: t.description,
+          status: t.status,
+          priority: t.priority,
+          startDate: t.startDate,
+          dueDate: t.dueDate,
+          isAllDay: t.isAllDay,
+          estimatedMinutes: t.estimatedMinutes,
+          reminderAt: t.reminderAt,
+          recurrence: t.recurrence,
+          recurrenceInterval: t.recurrenceInterval,
+          recurrenceEndDate: t.recurrenceEndDate,
+          tags: t.tags,
+        }),
+      })
+      cancelTitleEdit()
+      await Promise.all([load(), loadStats()])
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not update task title')
+    }
+  }
+
   async function addTask(e: FormEvent) {
     e.preventDefault()
     setFormError(null)
@@ -124,19 +172,32 @@ export default function TasksPage() {
     if (isRoutine && weekdays === 0) { setFormError('Pick at least one weekday for the routine'); return }
 
     const todayStr = localDateStr(new Date())
+    // Inline tokens in the title ("tomorrow 9am #work !high") fill fields that
+    // weren't set explicitly; explicit form choices always win.
+    const parsed = title.trim() ? parseQuickTitle(title) : null
+    const effectiveTitle = (parsed?.title ?? '').trim() || title.trim()
+    const effectiveDate = date || parsed?.date || ''
+    const effectiveStart = !allDay && parsed?.time ? parsed.time : startTime
+    const effectiveEnd = !allDay && parsed?.time ? addMinutesToTime(parsed.time, 30) : endTime
+    const effectivePriority = !priorityTouched && parsed?.priority ? parsed.priority : priority
+    const effectiveTags = [...new Set([
+      ...tagsText.split(',').map(t => t.trim()).filter(Boolean),
+      ...(parsed?.tags ?? []),
+    ])]
+
     let startDate: Date | null = null
     let dueDate: Date | null = null
-    if (date) {
-      startDate = new Date(allDay ? `${date}T00:00:00` : `${date}T${startTime}:00`)
-      dueDate = allDay ? startDate : new Date(`${date}T${endTime}:00`)
+    if (effectiveDate) {
+      startDate = new Date(allDay ? `${effectiveDate}T00:00:00` : `${effectiveDate}T${effectiveStart}:00`)
+      dueDate = allDay ? startDate : new Date(`${effectiveDate}T${effectiveEnd}:00`)
       if (!allDay && dueDate <= startDate) { setFormError('End time must be after start time'); return }
     } else if (isRoutine && !allDay) {
       // Routine time-of-day with no explicit date means today at the start time.
-      dueDate = new Date(`${todayStr}T${startTime}:00`)
+      dueDate = new Date(`${todayStr}T${effectiveStart}:00`)
     } else if (!isRoutine && recurrence !== 'None') {
       // A recurring task needs an anchor date: default to today.
-      dueDate = new Date(allDay ? `${todayStr}T00:00:00` : `${todayStr}T${endTime}:00`)
-      startDate = allDay ? dueDate : new Date(`${todayStr}T${startTime}:00`)
+      dueDate = new Date(allDay ? `${todayStr}T00:00:00` : `${todayStr}T${effectiveEnd}:00`)
+      startDate = allDay ? dueDate : new Date(`${todayStr}T${effectiveStart}:00`)
     }
 
     const reminderAt = reminder !== 'none' && (startDate ?? dueDate)
@@ -147,8 +208,8 @@ export default function TasksPage() {
       const created = await api<Task>('/api/tasks', {
         method: 'POST',
         body: JSON.stringify({
-          title: title.trim(),
-          priority,
+          title: effectiveTitle,
+          priority: effectivePriority,
           startDate: startDate?.toISOString() ?? null,
           dueDate: dueDate?.toISOString() ?? null,
           isAllDay: allDay,
@@ -158,7 +219,7 @@ export default function TasksPage() {
           recurrenceInterval: recurrence === 'None' ? 1 : Math.max(1, recurrenceInterval),
           recurrenceEndDate: !isRoutine && recurrence !== 'None' && recurrenceEnd
             ? new Date(`${recurrenceEnd}T23:59:59`).toISOString() : null,
-          tags: tagsText.split(',').map(t => t.trim()).filter(Boolean),
+          tags: effectiveTags,
           subTasks: subtasksText.split('\n').map(t => t.trim()).filter(Boolean),
           isRoutine,
           weekdays: isRoutine ? weekdays : null,
@@ -172,6 +233,7 @@ export default function TasksPage() {
       setRecurrenceInterval(1)
       setRecurrenceEnd('')
       setIsRoutine(false)
+      setPriorityTouched(false)
       if (isRoutine) {
         const isToday = created.routineDate === todayStr
         setToast(isToday
@@ -285,10 +347,18 @@ export default function TasksPage() {
       <form className="card task-add-v2" onSubmit={addTask}>
         {formError && <div className="error-banner" style={{ marginBottom: 0 }}>{formError}</div>}
         <div className="task-add-row">
-          <input className="input" placeholder="Add a task… (press Enter)" value={title}
+          <input className="input" placeholder="Add a task… try: report tomorrow 9am #work !high" value={title}
             onChange={e => setTitle(e.target.value)} aria-label="Task title" />
           <button className="btn btn-primary" type="submit" disabled={!title.trim()}>Add task</button>
         </div>
+        {title.trim() && describeParsed(parseQuickTitle(title)).length > 0 && (
+          <div className="task-meta" style={{ marginTop: -4 }} aria-live="polite">
+            <span className="muted">Parsed:</span>
+            {describeParsed(parseQuickTitle(title)).map(chip => (
+              <span key={chip} className="chip" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}>{chip}</span>
+            ))}
+          </div>
+        )}
         <div className="task-add-controls">
           <label>Due date
             <input className="input" type="date" value={date} onChange={e => setDate(e.target.value)} aria-label="Due date" />
@@ -307,7 +377,7 @@ export default function TasksPage() {
             <input type="checkbox" checked={allDay} onChange={e => setAllDay(e.target.checked)} /> All-day
           </label>
           <label>Priority
-            <select className="input" value={priority} onChange={e => setPriority(e.target.value as TaskPriority)} aria-label="Priority">
+            <select className="input" value={priority} onChange={e => { setPriority(e.target.value as TaskPriority); setPriorityTouched(true) }} aria-label="Priority">
               {PRIORITIES.map(p => <option key={p} value={p}>{p}</option>)}
             </select>
           </label>
@@ -426,7 +496,10 @@ export default function TasksPage() {
             ) : (
               <div className="task-list">
                 {tasks.map(t => (
-                  <TaskRow key={t.id} task={t} onEdit={() => setEditing(t)} onComplete={complete} onReopen={reopen} onDelete={remove} onDuplicate={duplicate} onSkip={skipTask} />
+                  <TaskRow key={t.id} task={t} onEdit={() => setEditing(t)} onComplete={complete} onReopen={reopen} onDelete={remove} onDuplicate={duplicate} onSkip={skipTask}
+                    editingTitle={editingTitleId === t.id} titleDraft={titleDraft}
+                    onTitleDraft={setTitleDraft} onStartTitleEdit={() => startTitleEdit(t)}
+                    onSaveTitle={() => saveTitleEdit(t)} onCancelTitle={cancelTitleEdit} />
                 ))}
               </div>
             )}
@@ -441,7 +514,10 @@ export default function TasksPage() {
         ) : (
           <div className="task-list">
             {tasks.map(t => (
-              <TaskRow key={t.id} task={t} onEdit={() => setEditing(t)} onComplete={complete} onReopen={reopen} onDelete={remove} onDuplicate={duplicate} onSkip={skipTask} />
+              <TaskRow key={t.id} task={t} onEdit={() => setEditing(t)} onComplete={complete} onReopen={reopen} onDelete={remove} onDuplicate={duplicate} onSkip={skipTask}
+                    editingTitle={editingTitleId === t.id} titleDraft={titleDraft}
+                    onTitleDraft={setTitleDraft} onStartTitleEdit={() => startTitleEdit(t)}
+                    onSaveTitle={() => saveTitleEdit(t)} onCancelTitle={cancelTitleEdit} />
             ))}
           </div>
         )}
@@ -462,7 +538,8 @@ export default function TasksPage() {
   )
 }
 
-function TaskRow({ task, onEdit, onComplete, onReopen, onDelete, onDuplicate, onSkip }: {
+function TaskRow({ task, onEdit, onComplete, onReopen, onDelete, onDuplicate, onSkip,
+  editingTitle, titleDraft, onTitleDraft, onStartTitleEdit, onSaveTitle, onCancelTitle }: {
   task: Task
   onEdit: () => void
   onComplete: (t: Task) => void
@@ -470,6 +547,12 @@ function TaskRow({ task, onEdit, onComplete, onReopen, onDelete, onDuplicate, on
   onDelete: (t: Task) => void
   onDuplicate: (t: Task) => void
   onSkip: (t: Task) => void
+  editingTitle: boolean
+  titleDraft: string
+  onTitleDraft: (v: string) => void
+  onStartTitleEdit: () => void
+  onSaveTitle: () => void
+  onCancelTitle: () => void
 }): ReactNode {
   const done = task.status === 'Done'
   const due = task.dueDate ? new Date(task.dueDate) : null
@@ -486,9 +569,21 @@ function TaskRow({ task, onEdit, onComplete, onReopen, onDelete, onDuplicate, on
           onChange={() => (done ? onReopen(task) : onComplete(task))} aria-label={done ? 'Reopen task' : 'Complete task'} />
       </span>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <button className={`task-title task-link${done ? ' done' : ''}`} onClick={onEdit} title="Edit task">
-          {task.title}
-        </button>
+        {editingTitle ? (
+          <input className="input" style={{ maxWidth: 420 }} autoFocus value={titleDraft}
+            aria-label="Edit task title"
+            onClick={e => e.stopPropagation()}
+            onChange={e => onTitleDraft(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter') { e.preventDefault(); onSaveTitle() }
+              else if (e.key === 'Escape') { e.preventDefault(); onCancelTitle() }
+            }}
+            onBlur={onSaveTitle} />
+        ) : (
+          <button className={`task-title task-link${done ? ' done' : ''}`} onClick={onEdit} title="Edit task">
+            {task.title}
+          </button>
+        )}
         <div className="task-meta">
           <span className={`chip badge-priority-${task.priority}`}>{task.priority}</span>
           {dueLabel && (
@@ -506,7 +601,8 @@ function TaskRow({ task, onEdit, onComplete, onReopen, onDelete, onDuplicate, on
       {task.routineTemplateId && !done && task.status !== 'Cancelled' && (
         <button className="icon-btn" title="Skip today (won't be recreated today)" aria-label="Skip today" onClick={e => { e.stopPropagation(); onSkip(task) }}>⏭</button>
       )}
-      <button className="icon-btn" title="Edit task" aria-label="Edit task" onClick={e => { e.stopPropagation(); onEdit() }}>✎</button>
+      <button className="icon-btn" title="Quick-edit title" aria-label="Quick-edit title" onClick={e => { e.stopPropagation(); onStartTitleEdit() }}>✎</button>
+      <button className="icon-btn" title="Open full editor" aria-label="Open full editor" onClick={e => { e.stopPropagation(); onEdit() }}>⋯</button>
       <button className="icon-btn" title="Duplicate task" aria-label="Duplicate task" onClick={e => { e.stopPropagation(); onDuplicate(task) }}>⧉</button>
       <button className="icon-btn" title="Delete task" aria-label="Delete task" onClick={e => { e.stopPropagation(); onDelete(task) }}>🗑</button>
     </div>

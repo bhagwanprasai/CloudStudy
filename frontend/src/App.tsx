@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { useAuth } from './auth/AuthContext'
 import Layout from './components/Layout'
 import ErrorBoundary from './components/ErrorBoundary'
+import CommandPalette from './components/CommandPalette'
 import LoginPage from './pages/LoginPage'
 import { MODULES } from './modules/registry'
 
@@ -19,6 +20,7 @@ export default function App() {
 
   return (
     <ErrorBoundary>
+    <CommandPalette />
     <Routes>
       <Route
         path="/login"

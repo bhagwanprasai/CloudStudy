@@ -51,7 +51,12 @@ export default function CalendarPage() {
   const [startTime, setStartTime] = useState('09:00')
   const [endTime, setEndTime] = useState('09:30')
   const [color, setColor] = useState<EventColor>('Blue')
+  const [allDay, setAllDay] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingTitleId, setEditingTitleId] = useState<string | null>(null)
+  const [draftTitle, setDraftTitle] = useState('')
+  const inlineCancelRef = useRef(false)
+  const inlineSavingRef = useRef<string | null>(null)
   const titleRef = useRef<HTMLInputElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -125,6 +130,7 @@ export default function CalendarPage() {
     setSelected(null)
     setSelectedDay(startOfDay(day))
     setEditingId(null)
+    setAllDay(false)
     setDate(dateKey(day))
     if (hour !== undefined) {
       setStartTime(`${pad2(hour)}:00`)
@@ -144,6 +150,7 @@ export default function CalendarPage() {
       setStartTime(new Date(full.start).toTimeString().slice(0, 5))
       setEndTime(new Date(full.end).getTime() > new Date(full.start).getTime()
         ? new Date(full.end).toTimeString().slice(0, 5) : '09:30')
+      setAllDay(full.isAllDay)
       setColor(full.color)
       requestAnimationFrame(() => titleRef.current?.focus())
     } catch (err) {
@@ -153,6 +160,7 @@ export default function CalendarPage() {
 
   function cancelEdit() {
     setEditingId(null)
+    setAllDay(false)
     setTitle('')
     setDate('')
   }
@@ -160,9 +168,9 @@ export default function CalendarPage() {
   async function addEvent(e: FormEvent) {
     e.preventDefault()
     if (!title.trim() || !date) return
-    const start = new Date(`${date}T${startTime}:00`)
-    const end = new Date(`${date}T${endTime}:00`)
-    if (!(end.getTime() > start.getTime())) {
+    const start = allDay ? new Date(`${date}T00:00:00`) : new Date(`${date}T${startTime}:00`)
+    const end = allDay ? addDays(start, 1) : new Date(`${date}T${endTime}:00`)
+    if (!allDay && !(end.getTime() > start.getTime())) {
       setError('End time must be after start time')
       return
     }
@@ -177,7 +185,7 @@ export default function CalendarPage() {
             end: end.toISOString(),
             description: full.description,
             location: full.location,
-            isAllDay: full.isAllDay,
+            isAllDay: allDay,
             color,
             reminderMinutesBefore: full.reminderMinutesBefore,
             recurrence: full.recurrence,
@@ -193,6 +201,7 @@ export default function CalendarPage() {
             title: title.trim(),
             start: start.toISOString(),
             end: end.toISOString(),
+            isAllDay: allDay,
             color,
           }),
         })
@@ -212,6 +221,64 @@ export default function CalendarPage() {
       await load()
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not delete event')
+    }
+  }
+
+  // ── Inline title edit (selected-day agenda, Manual events only) ──
+  function startInlineTitleEdit(ev: Occurrence) {
+    inlineCancelRef.current = false
+    inlineSavingRef.current = null
+    setEditingTitleId(ev.eventId)
+    setDraftTitle(ev.title)
+  }
+
+  function cancelInlineTitle() {
+    inlineCancelRef.current = true
+    setEditingTitleId(null)
+    setDraftTitle('')
+  }
+
+  async function saveInlineTitle(ev: Occurrence) {
+    if (inlineCancelRef.current) {
+      inlineCancelRef.current = false
+      setEditingTitleId(null)
+      setDraftTitle('')
+      return
+    }
+    if (inlineSavingRef.current === ev.eventId) return
+    const newTitle = draftTitle.trim()
+    if (!newTitle || newTitle === ev.title) {
+      setEditingTitleId(null)
+      setDraftTitle('')
+      return
+    }
+    inlineSavingRef.current = ev.eventId
+    setEditingTitleId(null)
+    try {
+      const full = await api<EventDto>(`/api/calendar/events/${ev.eventId}`)
+      await api(`/api/calendar/events/${ev.eventId}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          title: newTitle,
+          start: full.start,
+          end: full.end,
+          description: full.description,
+          location: full.location,
+          isAllDay: full.isAllDay,
+          color: full.color,
+          reminderMinutesBefore: full.reminderMinutesBefore,
+          recurrence: full.recurrence,
+          recurrenceInterval: full.recurrenceInterval,
+          recurrenceEndDate: full.recurrenceEndDate,
+        }),
+      })
+      setToast('Event updated')
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not update event')
+    } finally {
+      inlineSavingRef.current = null
+      setDraftTitle('')
     }
   }
 
@@ -382,6 +449,7 @@ export default function CalendarPage() {
             const d = startOfDay(cursor)
             setSelected(null)
             setEditingId(null)
+            setAllDay(false)
             setSelectedDay(d)
             setDate(prev => prev || dateKey(d))
             requestAnimationFrame(() => titleRef.current?.focus())
@@ -497,11 +565,18 @@ export default function CalendarPage() {
           {selected ? (
             <>
               <h3>{selected.title}</h3>
-              <p className="muted" style={{ marginTop: 0 }}>
-                {new Date(selected.start).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
-                {' → '}
-                {new Date(selected.end).toLocaleTimeString(undefined, { timeStyle: 'short' })}
-              </p>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+                <span>Start</span>
+                <span>{new Date(selected.start).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+                <span>End</span>
+                <span>{new Date(selected.end).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+                <span>Source</span>
+                <span>{SOURCE_LABEL[selected.source] ?? selected.source}{selected.taskStatus ? ` (${selected.taskStatus})` : ''}</span>
+              </div>
               {selected.source !== 'Manual' && (
                 <p style={{ fontSize: 13 }}>Mirrored from {SOURCE_LABEL[selected.source] ?? selected.source}{selected.taskStatus ? ` (${selected.taskStatus})` : ''}. Reschedule it in its own module to move it.</p>
               )}
@@ -530,12 +605,31 @@ export default function CalendarPage() {
                       {[...eventsOn(selectedDay)]
                         .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())
                         .map(ev => (
-                          <button key={`${ev.eventId}-${ev.start}`} className="day-ev"
-                            onClick={() => setSelected(ev)}>
+                          <div key={`${ev.eventId}-${ev.start}`} className="day-ev"
+                            style={{ cursor: 'pointer' }}
+                            onClick={() => { if (editingTitleId !== ev.eventId) setSelected(ev) }}>
                             <time>{ev.isAllDay ? 'All-day' : new Date(ev.start).toTimeString().slice(0, 5)}</time>
-                            <span>{SOURCE_ICON[ev.source] ?? ''}{ev.title}</span>
+                            {editingTitleId === ev.eventId ? (
+                              <input autoFocus className="input" aria-label="Event title"
+                                style={{ flex: 1, padding: '4px 8px', fontSize: 13 }}
+                                value={draftTitle}
+                                onChange={e => setDraftTitle(e.target.value)}
+                                onClick={e => e.stopPropagation()}
+                                onBlur={() => saveInlineTitle(ev)}
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() }
+                                  else if (e.key === 'Escape') { e.preventDefault(); cancelInlineTitle() }
+                                }} />
+                            ) : (
+                              <span>{SOURCE_ICON[ev.source] ?? ''}{ev.title}</span>
+                            )}
                             <span className="src">{SOURCE_LABEL[ev.source] ?? ev.source}</span>
-                          </button>
+                            {ev.source === 'Manual' && editingTitleId !== ev.eventId && (
+                              <button type="button" className="icon-btn" title="Rename event" aria-label={`Rename ${ev.title}`}
+                                style={{ padding: '2px 4px', fontSize: 12, flex: 'none' }}
+                                onClick={e => { e.stopPropagation(); startInlineTitleEdit(ev) }}>✎</button>
+                            )}
+                          </div>
                         ))}
                     </div>
                   )}
@@ -546,14 +640,32 @@ export default function CalendarPage() {
                 <button className="icon-btn" title="Close panel" aria-label="Close panel"
                   onClick={() => { setSelectedDay(null); setSelected(null); cancelEdit() }}>✕</button>
               </div>
-              <form onSubmit={addEvent} style={{ display: 'grid', gap: 10 }}>
-                <input ref={titleRef} className="input" placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} required autoFocus={false} />
-                <input className="input" type="date" value={date} onChange={e => setDate(e.target.value)} required aria-label="Date" />
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input className="input" type="time" value={startTime} onChange={e => setStartTime(e.target.value)} aria-label="Start" />
-                  <input className="input" type="time" value={endTime} onChange={e => setEndTime(e.target.value)} aria-label="End" />
+              <form onSubmit={addEvent}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+                  <label htmlFor="cal-event-title">Title</label>
+                  <input id="cal-event-title" ref={titleRef} className="input" style={{ flex: 1 }} placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} required autoFocus={false} />
                 </div>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+                  <label htmlFor="cal-event-date">Date</label>
+                  <input id="cal-event-date" className="input" type="date" style={{ flex: 1, maxWidth: 190 }} value={date} onChange={e => setDate(e.target.value)} required aria-label="Date" />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+                  <label htmlFor="cal-event-all-day">All-day</label>
+                  <input id="cal-event-all-day" type="checkbox" checked={allDay} onChange={e => setAllDay(e.target.checked)} />
+                </div>
+                {!allDay && (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+                      <label htmlFor="cal-event-start">Start</label>
+                      <input id="cal-event-start" className="input" type="time" style={{ flex: 1, maxWidth: 190 }} value={startTime} onChange={e => setStartTime(e.target.value)} aria-label="Start" />
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+                      <label htmlFor="cal-event-end">End</label>
+                      <input id="cal-event-end" className="input" type="time" style={{ flex: 1, maxWidth: 190 }} value={endTime} onChange={e => setEndTime(e.target.value)} aria-label="End" />
+                    </div>
+                  </>
+                )}
+                <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
                   {COLORS.map(c => (
                     <button key={c} type="button" title={c} aria-label={`Colour ${c}`}
                       className={`swatch${color === c ? ' selected' : ''}`}
@@ -561,7 +673,7 @@ export default function CalendarPage() {
                       onClick={() => setColor(c)} />
                   ))}
                 </div>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
                   <button className="btn btn-primary" type="submit" style={{ flex: 1 }}>{editingId ? 'Save changes' : 'Add event'}</button>
                   {editingId && <button type="button" className="btn btn-ghost" onClick={cancelEdit}>Cancel edit</button>}
                 </div>

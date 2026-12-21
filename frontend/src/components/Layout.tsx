@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { getTheme, toggleTheme, type Theme } from '../theme'
-import { MODULES } from '../modules/registry'
+import { MODULES, type ModuleDef } from '../modules/registry'
 
 export default function Layout() {
   const { user, logout, singleUser } = useAuth()
@@ -26,6 +26,19 @@ export default function Layout() {
     return () => { cancelled = true }
   }, [])
   const nav = MODULES.filter(m => !m.service || healthy === null || healthy.has(m.service))
+  // Group the (already health-filtered) entries: ungrouped first, then each
+  // named group in a fixed order; empty groups render no label.
+  const GROUP_ORDER = ['Plan', 'Focus', 'Capture', 'Progress']
+  const navSections: { label?: string; items: ModuleDef[] }[] = [
+    { items: nav.filter(m => !m.group) },
+    ...GROUP_ORDER.map(label => ({ label, items: nav.filter(m => m.group === label) })),
+  ].filter(section => section.items.length > 0)
+  const renderNavItem = (item: ModuleDef) => (
+    <NavLink key={item.path} to={item.path} end={item.path === '/'} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
+      <span className="nav-icon">{item.icon}</span>
+      {item.label}
+    </NavLink>
+  )
   const initial = (user?.displayName || user?.email || '?').trim().charAt(0).toUpperCase()
 
   return (
@@ -39,12 +52,14 @@ export default function Layout() {
           </div>
         </div>
 
-        {nav.map(item => (
-          <NavLink key={item.path} to={item.path} end={item.path === '/'} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
-            <span className="nav-icon">{item.icon}</span>
-            {item.label}
-          </NavLink>
-        ))}
+        <nav className="sidebar-nav" aria-label="Primary">
+          {navSections.map(section => (
+            <Fragment key={section.label ?? ''}>
+              {section.label && <div className="nav-group-label">{section.label}</div>}
+              {section.items.map(renderNavItem)}
+            </Fragment>
+          ))}
+        </nav>
 
         <div className="sidebar-foot">
           <div className="user-chip">
@@ -61,7 +76,7 @@ export default function Layout() {
           </button>
           {!singleUser && (
             <button
-              className="ghost-btn"
+              className="ghost-btn signout-btn"
               onClick={() => {
                 logout()
                 navigate('/login')
