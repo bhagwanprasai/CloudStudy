@@ -33,6 +33,12 @@ NEW=$(curl -s -X POST $G/api/auth/refresh -H 'Content-Type: application/json' -d
 check "refresh rotates token" "true" "$([[ $(echo "$NEW" | jq -r .refreshToken) != "$REFRESH" ]] && echo true)"
 check "old refresh token rejected after rotation" "401" "$(code -X POST $G/api/auth/refresh -H 'Content-Type: application/json' -d "{\"refreshToken\":\"$REFRESH\"}")"
 check "reuse of rotated token revoked the family" "401" "$(code -X POST $G/api/auth/refresh -H 'Content-Type: application/json' -d "{\"refreshToken\":\"$(echo "$NEW" | jq -r .refreshToken)\"}")"
+SU_CODE=$(code -X POST $G/api/auth/single-user-session)
+if [[ "$SU_CODE" == "200" ]]; then
+  check "single-user session issued (single deployment)" "local@productivity.local" "$(curl -s -X POST $G/api/auth/single-user-session | jq -r .user.email)"
+else
+  check "single-user disabled responds 404 (multi-user)" "404" "$SU_CODE"
+fi
 
 echo "== Tasks"
 TASK=$(curl -s "${H[@]}" -X POST $G/api/tasks -d "{\"title\":\"Smoke task\",\"priority\":\"High\",\"startDate\":\"${TOMORROW}T09:00:00Z\",\"dueDate\":\"${TOMORROW}T10:00:00Z\",\"tags\":[\"smoke\"]}")
@@ -87,6 +93,57 @@ check "complete" "Completed" "$(curl -s "${H[@]}" -X POST $G/api/pomodoro/comple
 check "suggests a break next" "ShortBreak" "$(curl -s "${H[@]}" $G/api/pomodoro/next | jq -r .type)"
 check "stats count the session" "1" "$(curl -s "${H[@]}" $G/api/pomodoro/stats | jq -r .todayFocusSessions)"
 check "SignalR negotiate through gateway" "200" "$(code -X POST "$G/hubs/pomodoro/negotiate?negotiateVersion=1&access_token=$TOKEN")"
+
+echo "== Routines"
+TODAY_DOW=$(date -u +%u)   # Mon=1 .. Sun=7
+MASK=$((1 << (TODAY_DOW - 1)))
+ROUTINE=$(curl -s "${H[@]}" -X POST $G/api/tasks/routines -d "{\"title\":\"Smoke routine\",\"weekdays\":$MASK,\"timeOfDayMinutes\":480,\"estimatedMinutes\":20,\"checklist\":[\"Stretch\"],\"timeZoneId\":\"UTC\"}")
+ROUTINE_ID=$(echo "$ROUTINE" | jq -r .id)
+check "routine created" "Smoke routine" "$(echo "$ROUTINE" | jq -r .title)"
+check "routine instance materialized today" "1" "$(curl -s "${H[@]}" "$G/api/tasks/today?tz=UTC" | jq '[.[] | select(.title=="Smoke routine")] | length')"
+check "materialization is idempotent" "1" "$(curl -s "${H[@]}" "$G/api/tasks/today?tz=UTC" | jq '[.[] | select(.title=="Smoke routine")] | length')"
+ROUTINE_TASK_ID=$(curl -s "${H[@]}" "$G/api/tasks/today?tz=UTC" | jq -r '[.[] | select(.title=="Smoke routine")][0].id')
+curl -s "${H[@]}" -X PATCH "$G/api/tasks/$ROUTINE_TASK_ID/status" -d '{"status":"Cancelled"}' > /dev/null
+check "skipped instance stays skipped" "0" "$(curl -s "${H[@]}" "$G/api/tasks/today?tz=UTC" | jq '[.[] | select(.title=="Smoke routine")] | length')"
+code -X DELETE "${H[@]}" "$G/api/tasks/routines/$ROUTINE_ID" > /dev/null
+# Routine created through the unified task-create API (the composer's Routine toggle)
+RT_VIA_TASK=$(curl -s "${H[@]}" -X POST $G/api/tasks -d "{\"title\":\"Smoke routine via task\",\"isRoutine\":true,\"weekdays\":$MASK,\"dueDate\":\"$(date -u +%Y-%m-%d)T08:00:00Z\",\"estimatedMinutes\":15,\"timeZoneId\":\"UTC\",\"subTasks\":[\"Stretch\"]}")
+check "routine via task API returns instance" "Smoke routine via task" "$(echo "$RT_VIA_TASK" | jq -r .title)"
+check "routine via task API is tagged as routine" "true" "$([[ $(echo "$RT_VIA_TASK" | jq -r .routineTemplateId) != null ]] && echo true)"
+check "routineOnly filter finds instances" "true" "$(curl -s "${H[@]}" "$G/api/tasks?routineOnly=true&pageSize=100" | jq '[.items[] | select(.title=="Smoke routine via task")] | length > 0')"
+curl -s "${H[@]}" -X DELETE "$G/api/tasks/routines/$(echo "$RT_VIA_TASK" | jq -r .routineTemplateId)" > /dev/null
+
+if curl -s $G/health | jq -e '.services.study == "Healthy"' > /dev/null; then
+  echo "== Study (optional profile)"
+  SUBJECT=$(curl -s "${H[@]}" -X POST $G/api/study/subjects -d '{"name":"Smoke Biology"}')
+  SUBJECT_ID=$(echo "$SUBJECT" | jq -r .id)
+  CARD=$(curl -s "${H[@]}" -X POST $G/api/study/cards -d "{\"title\":\"Smoke concept\",\"subjectId\":\"$SUBJECT_ID\",\"dueAt\":\"${TOMORROW}T09:00:00Z\"}")
+  CARD_ID=$(echo "$CARD" | jq -r .id)
+  check "study subject created" "Smoke Biology" "$(echo "$SUBJECT" | jq -r .name)"
+  check "review card created" "Smoke concept" "$(echo "$CARD" | jq -r .title)"
+  check "review mirrors to calendar" "Review: Smoke concept" "$(wait_for '[.[]|select(.source=="Study")][0].title' 'Review: Smoke concept')"
+  check "review creates a task" "true" "$([[ $(echo "$CARD" | jq -r .taskId) != null ]] && echo true)"
+  GRADED=$(curl -s "${H[@]}" -X POST "$G/api/study/cards/$CARD_ID/grade" -d '{"grade":"Good"}')
+  check "grading schedules next review" "1" "$(echo "$GRADED" | jq -r .intervalDays)"
+  curl -s "${H[@]}" -X DELETE "$G/api/study/cards/$CARD_ID" > /dev/null
+  curl -s "${H[@]}" -X DELETE "$G/api/study/subjects/$SUBJECT_ID" > /dev/null
+fi
+
+if curl -s $G/health | jq -e '.services.workout == "Healthy"' > /dev/null; then
+  echo "== Workout (optional profile)"
+  curl -s "${H[@]}" -X POST $G/api/workout/exercises -d '{"name":"Smoke Press","muscleGroup":"Chest"}' > /dev/null
+  WTEMPLATE=$(curl -s "${H[@]}" -X POST $G/api/workout/templates -d '{"name":"Smoke Day","items":[{"exerciseName":"Smoke Press","targetSets":2,"targetReps":5,"order":0}]}')
+  WTEMPLATE_ID=$(echo "$WTEMPLATE" | jq -r .id)
+  WSESSION=$(curl -s "${H[@]}" -X POST $G/api/workout/sessions/from-template -d "{\"templateId\":\"$WTEMPLATE_ID\",\"scheduledAt\":\"${TOMORROW}T07:00:00Z\",\"durationMinutes\":45}")
+  check "workout template creates session" "Smoke Day" "$(echo "$WSESSION" | jq -r .title)"
+  check "workout mirrors to calendar" "Smoke Day" "$(wait_for '[.[]|select(.source=="Workout")][0].title' 'Smoke Day')"
+  WSESSION_ID=$(echo "$WSESSION" | jq -r .id)
+  WCOMPLETED=$(curl -s "${H[@]}" -X POST "$G/api/workout/sessions/$WSESSION_ID/complete" -d '{"exercises":[{"exerciseName":"Smoke Press","order":0,"sets":[{"setNumber":1,"reps":5,"weightKg":20}]}]}')
+  check "workout completable" "Completed" "$(echo "$WCOMPLETED" | jq -r .status)"
+  check "workout set logs persisted" "5" "$(echo "$WCOMPLETED" | jq -r '.exercises[0].sets[0].reps')"
+  curl -s "${H[@]}" -X DELETE "$G/api/workout/sessions/$WSESSION_ID" > /dev/null
+  curl -s "${H[@]}" -X DELETE "$G/api/workout/templates/$WTEMPLATE_ID" > /dev/null
+fi
 
 echo "== Isolation"
 OTHER=$(curl -s -X POST $G/api/auth/register -H 'Content-Type: application/json' -d "{\"email\":\"other$EMAIL\",\"password\":\"$PASSWORD\"}" | jq -r .token)
