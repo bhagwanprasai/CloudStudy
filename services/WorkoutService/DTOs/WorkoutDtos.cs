@@ -46,3 +46,7 @@ public record CompleteSessionDto(List<SessionExerciseDto>? Exercises = null,
 
 public record WorkoutStatsDto(int TotalSessions, int CompletedSessions, int PlannedSessions,
     int CompletedThisWeek, int MinutesCompleted, int CurrentStreakWeeks, int ExerciseLibrary);
+
+public record WorkoutAnalyticsDto(int Days, List<WorkoutDayMinutesDto> Daily);
+
+public record WorkoutDayMinutesDto(DateOnly Date, int CompletedSessions, int Minutes);

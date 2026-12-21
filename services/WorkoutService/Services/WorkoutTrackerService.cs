@@ -237,6 +237,37 @@ public class WorkoutTrackerService(WorkoutDbContext db, TimeProvider time)
             ExerciseLibrary: await db.Exercises.CountAsync(e => e.UserId == userId));
     }
 
+    public async Task<WorkoutAnalyticsDto> GetAnalyticsAsync(string userId, int days, TimeZoneInfo? tz = null)
+    {
+        days = Math.Clamp(days, 1, 90);
+        var zone = tz ?? TimeZoneInfo.Utc;
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Now, zone).DateTime);
+        var start = today.AddDays(-(days - 1));
+
+        // Pull a little beyond the window so time-zone offsets cannot clip edge days; bucketing filters to [start, today].
+        var since = Now.AddDays(-days - 2);
+        var sessions = await db.Sessions
+            .Where(s => s.UserId == userId && s.Status == WorkoutSessionStatus.Completed && s.UpdatedAt >= since)
+            .Select(s => new { s.UpdatedAt, s.DurationMinutes })
+            .AsNoTracking()
+            .ToListAsync();
+
+        var byDay = sessions
+            .GroupBy(s => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(s.UpdatedAt, zone).DateTime))
+            .ToDictionary(g => g.Key, g => (CompletedSessions: g.Count(), Minutes: g.Sum(s => s.DurationMinutes)));
+
+        var daily = Enumerable.Range(0, days)
+            .Select(i => start.AddDays(i))
+            .Select(d =>
+            {
+                var day = byDay.GetValueOrDefault(d);
+                return new WorkoutDayMinutesDto(d, day.CompletedSessions, day.Minutes);
+            })
+            .ToList();
+
+        return new WorkoutAnalyticsDto(days, daily);
+    }
+
     // ---------- Helpers ----------
 
     private async Task<WorkoutSessionDto> SaveSessionAsync(WorkoutSession session)

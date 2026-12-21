@@ -80,6 +80,16 @@ public class StudyController : ControllerBase
         return Ok(await _study.GetStatsAsync(UserId, zone));
     }
 
+    [HttpGet("analytics")]
+    public async Task<ActionResult<StudyAnalyticsDto>> Analytics(
+        [FromQuery] int days = 30, [FromQuery] string? tz = null)
+    {
+        var zone = !string.IsNullOrWhiteSpace(tz) && TimeZoneInfo.TryFindSystemTimeZoneById(tz, out var found)
+            ? found
+            : TimeZoneInfo.Utc;
+        return Ok(await _study.GetAnalyticsAsync(UserId, days, zone));
+    }
+
     private async Task<ActionResult> Validated(Func<Task<ActionResult>> action)
     {
         try

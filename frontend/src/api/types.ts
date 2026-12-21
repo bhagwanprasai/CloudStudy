@@ -354,3 +354,55 @@ export interface WorkoutStats {
   currentStreakWeeks: number
   exerciseLibrary: number
 }
+
+// ---------- Analytics (Phase 1) ----------
+
+export interface TaskDayCount {
+  date: string
+  created: number
+  completed: number
+}
+
+export interface PriorityCount {
+  priority: string
+  todo: number
+  done: number
+}
+
+export interface TagCount {
+  tag: string
+  completed: number
+}
+
+export interface TaskAnalytics {
+  days: number
+  daily: TaskDayCount[]
+  completedInWindow: number
+  createdInWindow: number
+  onTimeCompleted: number
+  lateCompleted: number
+  byPriority: PriorityCount[]
+  byTag: TagCount[]
+}
+
+export interface StudyDayMinutes {
+  date: string
+  minutes: number
+  sessions: number
+}
+
+export interface StudyAnalytics {
+  days: number
+  daily: StudyDayMinutes[]
+}
+
+export interface WorkoutDayMinutes {
+  date: string
+  completedSessions: number
+  minutes: number
+}
+
+export interface WorkoutAnalytics {
+  days: number
+  daily: WorkoutDayMinutes[]
+}

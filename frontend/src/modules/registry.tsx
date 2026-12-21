@@ -4,6 +4,7 @@ import TasksPage from '../pages/TasksPage'
 import CalendarPage from '../pages/CalendarPage'
 import NotesPage from '../pages/NotesPage'
 import PomodoroPage from '../pages/PomodoroPage'
+import InsightsPage from '../pages/InsightsPage'
 import StudyPage from '../pages/StudyPage'
 import WorkoutPage from '../pages/WorkoutPage'
 
@@ -26,6 +27,7 @@ export const MODULES: ModuleDef[] = [
   { id: 'calendar', label: 'Calendar', icon: '▦', path: '/calendar', service: 'calendar', element: <CalendarPage /> },
   { id: 'notes', label: 'Notes', icon: '✎', path: '/notes', service: 'notes', element: <NotesPage /> },
   { id: 'pomodoro', label: 'Pomodoro', icon: '◔', path: '/pomodoro', service: 'pomodoro', element: <PomodoroPage /> },
+  { id: 'insights', label: 'Insights', icon: '📊', path: '/insights', service: 'tasks', element: <InsightsPage /> },
   { id: 'study', label: 'Study', icon: '🎓', path: '/study', service: 'study', element: <StudyPage /> },
   { id: 'workout', label: 'Workout', icon: '🏋', path: '/workout', service: 'workout', element: <WorkoutPage /> },
 ]

@@ -216,6 +216,37 @@ public class StudyTrackerService(StudyDbContext db, TaskClient taskClient, TimeP
                 .SumAsync(s => s.Minutes));
     }
 
+    public async Task<StudyAnalyticsDto> GetAnalyticsAsync(string userId, int days, TimeZoneInfo? tz = null)
+    {
+        days = Math.Clamp(days, 1, 90);
+        var zone = tz ?? TimeZoneInfo.Utc;
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Now, zone).DateTime);
+        var start = today.AddDays(-(days - 1));
+
+        // Pull a little beyond the window so time-zone offsets cannot clip edge days; bucketing filters to [start, today].
+        var since = Now.AddDays(-days - 2);
+        var logs = await db.SessionLogs
+            .Where(s => s.UserId == userId && s.StartedAt >= since)
+            .Select(s => new { s.StartedAt, s.Minutes })
+            .AsNoTracking()
+            .ToListAsync();
+
+        var byDay = logs
+            .GroupBy(s => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(s.StartedAt, zone).DateTime))
+            .ToDictionary(g => g.Key, g => (Minutes: g.Sum(s => s.Minutes), Sessions: g.Count()));
+
+        var daily = Enumerable.Range(0, days)
+            .Select(i => start.AddDays(i))
+            .Select(d =>
+            {
+                var day = byDay.GetValueOrDefault(d);
+                return new StudyDayMinutesDto(d, day.Minutes, day.Sessions);
+            })
+            .ToList();
+
+        return new StudyAnalyticsDto(days, daily);
+    }
+
     // ---------- Helpers ----------
 
     private void AddCalendarEvent(string type, ReviewCard card, bool hidden = false)

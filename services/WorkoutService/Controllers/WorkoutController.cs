@@ -85,4 +85,14 @@ public class WorkoutController : ControllerBase
     [HttpGet("stats")]
     public async Task<ActionResult<WorkoutStatsDto>> Stats()
         => Ok(await _workouts.GetStatsAsync(UserId));
+
+    [HttpGet("analytics")]
+    public async Task<ActionResult<WorkoutAnalyticsDto>> Analytics(
+        [FromQuery] int days = 30, [FromQuery] string? tz = null)
+    {
+        var zone = !string.IsNullOrWhiteSpace(tz) && TimeZoneInfo.TryFindSystemTimeZoneById(tz, out var found)
+            ? found
+            : TimeZoneInfo.Utc;
+        return Ok(await _workouts.GetAnalyticsAsync(UserId, days, zone));
+    }
 }

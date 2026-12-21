@@ -3,8 +3,11 @@ import { useNavigate } from 'react-router-dom'
 import { api, ApiError } from '../api/client'
 import type {
   Note, Occurrence, PagedResult, PomodoroStats, ReviewCard, Routine, StudyStats,
-  Task, TaskStats, WorkoutSession, WorkoutStats,
+  Task, TaskAnalytics, TaskStats, WorkoutSession, WorkoutStats,
 } from '../api/types'
+import DailyQuote from '../components/DailyQuote'
+import Ring from '../components/charts/Ring'
+import { computeScore } from '../lib/score'
 
 interface AgendaDay { date: string; items: Occurrence[] }
 
@@ -72,6 +75,7 @@ export default function HomePage() {
   const [weatherBusy, setWeatherBusy] = useState(false)
   const [workoutStats, setWorkoutStats] = useState<WorkoutStats | null>(null)
   const [plannedWorkouts, setPlannedWorkouts] = useState<WorkoutSession[]>([])
+  const [taskAnalytics, setTaskAnalytics] = useState<TaskAnalytics | null>(null)
 
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
   const now = new Date()
@@ -84,11 +88,11 @@ export default function HomePage() {
     const dayAfter = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2)
     const tmwFrom = tomorrowDate.toISOString()
     const tmwTo = new Date(dayAfter.getTime() - 1000).toISOString()
-    const [tasks, tStats, ag, pom, notePage, sStats, sCards, wStats, wPlanned, tmwTasks, routinesList] = await Promise.all([
+    const [tasks, tStats, ag, pom, notePage, sStats, sCards, wStats, wPlanned, tmwTasks, routinesList, tAnalytics] = await Promise.all([
       safe(api<Task[]>(`/api/tasks/today?tz=${encodeURIComponent(tz)}`)),
       safe(api<TaskStats>(`/api/tasks/stats?tz=${encodeURIComponent(tz)}`)),
       safe(api<AgendaDay[]>(`/api/calendar/agenda?days=2&tz=${encodeURIComponent(tz)}`)),
-      safe(api<PomodoroStats>(`/api/pomodoro/stats?tz=${encodeURIComponent(tz)}`)),
+      safe(api<PomodoroStats>(`/api/pomodoro/stats?tz=${encodeURIComponent(tz)}&days=30`)),
       safe(api<PagedResult<Note>>('/api/notes?view=Active&pageSize=5')),
       safe(api<StudyStats>(`/api/study/stats?tz=${encodeURIComponent(tz)}`)),
       safe(api<ReviewCard[]>('/api/study/cards')),
@@ -96,6 +100,7 @@ export default function HomePage() {
       safe(api<WorkoutSession[]>('/api/workout/sessions?status=Planned')),
       safe(api<PagedResult<Task>>(`/api/tasks?dueFrom=${encodeURIComponent(tmwFrom)}&dueTo=${encodeURIComponent(tmwTo)}&pageSize=100&sortBy=dueDate`)),
       safe(api<Routine[]>('/api/tasks/routines')),
+      safe(api<TaskAnalytics>(`/api/tasks/analytics?days=30&tz=${encodeURIComponent(tz)}`)),
     ])
     if (!tasks && !pom && !notePage) {
       setError('Could not load your day — is the stack healthy? (check /health)')
@@ -114,6 +119,7 @@ export default function HomePage() {
     setStudyStats(sStats)
     setStudyCards(sCards ?? [])
     setWorkoutStats(wStats)
+    setTaskAnalytics(tAnalytics)
     setPlannedWorkouts((wPlanned ?? []).sort((a, b) => +new Date(a.scheduledAt) - +new Date(b.scheduledAt)))
     setLoading(false)
   }, [tz])
@@ -223,6 +229,7 @@ export default function HomePage() {
   const todaysWorkouts = plannedWorkouts.filter(w => new Date(w.scheduledAt).toDateString() === todayStr)
   const nextWorkout = plannedWorkouts.find(w => new Date(w.scheduledAt) >= startOfToday()) ?? plannedWorkouts[0]
   const maxDayMinutes = Math.max(1, ...(pomo?.last7Days.map(d => d.focusMinutes) ?? [1]))
+  const scoreSummary = taskAnalytics ? computeScore(taskAnalytics, pomo) : null
 
   function startOfToday() {
     const d = new Date()
@@ -243,6 +250,7 @@ export default function HomePage() {
 
   return (
     <>
+      <DailyQuote />
       <div className="page-head">
         <div>
           <h1>{greeting} 👋</h1>
@@ -428,6 +436,30 @@ export default function HomePage() {
           </div>
 
           <div className="home-side">
+            {/* ── Score ── */}
+            {scoreSummary && (
+              <section className="card" style={{ padding: 16 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                  <Ring value={scoreSummary.score / 100} size={84} thickness={9}>
+                    <span style={{ fontSize: 24, fontWeight: 800, lineHeight: 1 }}>{scoreSummary.grade}</span>
+                  </Ring>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700 }}>{scoreSummary.score}/100 · {scoreSummary.title}</div>
+                    <div className="muted" style={{ fontSize: 13 }}>
+                      Completion {Math.round(scoreSummary.completionRate * 100)}%
+                    </div>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      style={{ marginTop: 8 }}
+                      onClick={() => navigate('/insights')}
+                    >
+                      Insights →
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
+
             {/* ── Weather ── */}
             <section className="card" style={{ padding: 16 }}>
               <div className="section-head">

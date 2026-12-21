@@ -41,3 +41,7 @@ public record CreateStudySessionDto(
 
 public record StudyStatsDto(int Subjects, int TotalCards, int DueNow, int DueToday,
     int ReviewsDone, int SessionsLogged, int MinutesLogged, int MinutesLast7Days);
+
+public record StudyAnalyticsDto(int Days, List<StudyDayMinutesDto> Daily);
+
+public record StudyDayMinutesDto(DateOnly Date, int Minutes, int Sessions);

@@ -18,8 +18,9 @@ public class StatsService
         _timer = timer;
     }
 
-    public async Task<PomodoroStatsDto> GetAsync(string userId, TimeZoneInfo tz)
+    public async Task<PomodoroStatsDto> GetAsync(string userId, TimeZoneInfo tz, int days = 7)
     {
+        days = Math.Clamp(days, 1, 90);
         var settings = await _timer.GetSettingsAsync(userId);
         var focus = _db.Sessions.Where(s => s.UserId == userId
                                             && s.Type == SessionType.Focus
@@ -44,14 +45,19 @@ public class StatsService
 
         var todayStats = byDay.GetValueOrDefault(today);
 
-        var last7 = Enumerable.Range(0, 7)
-            .Select(i => today.AddDays(i - 6))
+        var daily = Enumerable.Range(0, days)
+            .Select(i => today.AddDays(i - (days - 1)))
             .Select(d =>
             {
                 var day = byDay.GetValueOrDefault(d);
                 return new DailyFocusDto(d, day.Count, day.Seconds / 60);
             })
             .ToList();
+
+        // WeekFocusMinutes keeps its original meaning (last 7 days) regardless of the daily window length.
+        var weekFocusMinutes = Enumerable.Range(0, 7)
+            .Select(i => today.AddDays(i - 6))
+            .Sum(d => byDay.GetValueOrDefault(d).Seconds / 60);
 
         // A streak still counts today even if no session has finished yet today
         var streak = 0;
@@ -75,11 +81,11 @@ public class StatsService
             TodayFocusMinutes: todayStats.Seconds / 60,
             DailyGoal: settings.DailyGoal,
             TodayGoalProgress: Math.Round(Math.Min(1.0, todayStats.Count / (double)settings.DailyGoal), 2),
-            WeekFocusMinutes: last7.Sum(d => d.FocusMinutes),
+            WeekFocusMinutes: weekFocusMinutes,
             CurrentStreakDays: streak,
             TotalFocusSessions: totals?.Count ?? 0,
             TotalFocusMinutes: (totals?.Seconds ?? 0) / 60,
-            Last7Days: last7,
+            Last7Days: daily,
             TopTasks: topTasks);
     }
 }

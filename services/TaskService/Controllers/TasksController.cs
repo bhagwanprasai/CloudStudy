@@ -56,6 +56,10 @@ public class TasksController : ControllerBase
     public async Task<ActionResult<TaskStatsDto>> Stats([FromQuery] string? tz)
         => ResolveTimeZone(tz) is { } zone ? Ok(await _tasks.GetStatsAsync(UserId, zone)) : InvalidTimeZone(tz);
 
+    [HttpGet("analytics")]
+    public async Task<ActionResult<TaskAnalyticsDto>> Analytics([FromQuery] int days = 30, [FromQuery] string? tz = null)
+        => ResolveTimeZone(tz) is { } zone ? Ok(await _tasks.GetAnalyticsAsync(UserId, days, zone)) : InvalidTimeZone(tz);
+
     [HttpGet("tags")]
     public async Task<ActionResult<List<string>>> Tags()
         => Ok(await _tasks.GetTagsAsync(UserId));

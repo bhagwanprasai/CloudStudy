@@ -77,9 +77,9 @@ public class PomodoroController : ControllerBase
     public async Task<IActionResult> DeleteSession(Guid id)
         => await _timer.DeleteAsync(UserId, id) ? NoContent() : NotFound();
 
-    /// <summary>Today, last 7 days, streak and top tasks. <paramref name="tz"/> is an IANA zone, e.g. "Asia/Kathmandu".</summary>
+    /// <summary>Today, the last <paramref name="days"/> days (in <c>Last7Days</c>), streak and top tasks. <paramref name="tz"/> is an IANA zone, e.g. "Asia/Kathmandu".</summary>
     [HttpGet("stats")]
-    public async Task<ActionResult<PomodoroStatsDto>> Stats([FromQuery] string? tz)
+    public async Task<ActionResult<PomodoroStatsDto>> Stats([FromQuery] string? tz, [FromQuery] int days = 7)
     {
         var zone = TimeZoneInfo.Utc;
         if (!string.IsNullOrWhiteSpace(tz) && !TimeZoneInfo.TryFindSystemTimeZoneById(tz, out zone))
@@ -88,7 +88,7 @@ public class PomodoroController : ControllerBase
             return ValidationProblem(ModelState);
         }
 
-        return Ok(await _stats.GetAsync(UserId, zone));
+        return Ok(await _stats.GetAsync(UserId, zone, days));
     }
 
     // ---------- Helpers ----------
