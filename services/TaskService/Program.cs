@@ -24,6 +24,7 @@ builder.Services.AddHttpClient("calendar-events", client =>
 });
 
 builder.Services.AddHostedService<OutboxPublisher>();
+builder.Services.AddHostedService<RoutineMaterializer>();
 
 var app = builder.Build();
 

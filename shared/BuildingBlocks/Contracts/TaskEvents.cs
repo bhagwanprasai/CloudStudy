@@ -22,4 +22,7 @@ public record TaskEventPayload(
     bool IsAllDay,
     int? EstimatedMinutes,
     bool IsArchived,
-    DateTimeOffset OccurredAt);
+    DateTimeOffset OccurredAt,
+    // Optional on the wire (older outbox rows lack it); lets CalendarService spot
+    // study-review tasks, whose calendar mirror StudyService already publishes.
+    List<string>? Tags = null);

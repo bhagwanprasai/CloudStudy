@@ -16,7 +16,13 @@ public record CreateTaskDto(
     [Range(1, 365)] int RecurrenceInterval = 1,
     DateTimeOffset? RecurrenceEndDate = null,
     List<string>? Tags = null,
-    List<string>? SubTasks = null);
+    List<string>? SubTasks = null,
+    // Routine creation through the normal task API: when IsRoutine, this creates a
+    // RoutineTemplate (Weekdays bitmask Mon=bit0, TimeZoneId IANA) instead of a task;
+    // DueDate/StartDate give the first scheduled date and time of day.
+    bool IsRoutine = false,
+    int? Weekdays = null,
+    string? TimeZoneId = null);
 
 // Full replace of the editable fields (PUT semantics)
 public record UpdateTaskDto(
@@ -53,6 +59,7 @@ public class TaskQueryDto
     public bool? Overdue { get; set; }
     public bool IncludeArchived { get; set; }
     public bool IncludeCompleted { get; set; } = true;
+    public bool RoutineOnly { get; set; }
 
     // dueDate | priority | createdAt | updatedAt | title
     public string SortBy { get; set; } = "dueDate";
@@ -79,6 +86,8 @@ public record TaskDto(
     int RecurrenceInterval,
     DateTimeOffset? RecurrenceEndDate,
     Guid? RecurrenceSeriesId,
+    Guid? RoutineTemplateId,
+    DateOnly? RoutineDate,
     List<string> Tags,
     List<SubTaskDto> SubTasks,
     bool IsOverdue,

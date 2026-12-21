@@ -14,11 +14,28 @@ public class AuthController : ControllerBase
 {
     private readonly UserManager<AppUser> _userManager;
     private readonly TokenService _tokens;
+    private readonly IConfiguration _config;
 
-    public AuthController(UserManager<AppUser> userManager, TokenService tokens)
+    public AuthController(UserManager<AppUser> userManager, TokenService tokens, IConfiguration config)
     {
         _userManager = userManager;
         _tokens = tokens;
+        _config = config;
+    }
+
+    /// <summary>
+    /// Issues a session for the seeded local user without credentials. Only responds
+    /// when SingleUser:Enabled (single deployment); 404 otherwise. Anyone who can
+    /// reach the instance is that user — don't enable this on a public deployment.
+    /// </summary>
+    [HttpPost("single-user-session")]
+    public async Task<ActionResult<AuthResponseDto>> SingleUserSession()
+    {
+        if (!_config.GetValue<bool>("SingleUser:Enabled"))
+            return NotFound();
+        var email = _config["SingleUser:Email"] ?? "local@productivity.local";
+        var user = await _userManager.FindByEmailAsync(email);
+        return user is null ? NotFound() : Ok(await _tokens.IssueAsync(user));
     }
 
     [HttpPost("register")]

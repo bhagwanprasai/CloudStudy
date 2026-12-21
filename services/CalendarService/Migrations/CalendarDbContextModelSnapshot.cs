@@ -17,7 +17,7 @@ namespace CalendarService.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.12")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -49,6 +49,9 @@ namespace CalendarService.Migrations
                     b.Property<bool>("IsHidden")
                         .HasColumnType("boolean");
 
+                    b.Property<DateTimeOffset?>("LastSourceEventAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset?>("LastTaskEventAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -74,6 +77,13 @@ namespace CalendarService.Migrations
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
+
+                    b.Property<Guid?>("SourceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SourceKind")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
 
                     b.Property<DateTimeOffset>("Start")
                         .HasColumnType("timestamp with time zone");
@@ -106,6 +116,10 @@ namespace CalendarService.Migrations
                     b.HasIndex("TaskId")
                         .IsUnique()
                         .HasFilter("\"TaskId\" IS NOT NULL");
+
+                    b.HasIndex("SourceKind", "SourceId")
+                        .IsUnique()
+                        .HasFilter("\"SourceKind\" IS NOT NULL AND \"SourceId\" IS NOT NULL");
 
                     b.HasIndex("UserId", "Start", "End");
 

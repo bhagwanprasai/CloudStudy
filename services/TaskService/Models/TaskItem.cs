@@ -28,6 +28,11 @@ public class TaskItem
     // Links every occurrence of a recurring task back to the first one
     public Guid? RecurrenceSeriesId { get; set; }
 
+    // Set when this instance was materialized from a RoutineTemplate (one per scheduled
+    // date; the pair is unique so the materializer can never create a duplicate).
+    public Guid? RoutineTemplateId { get; set; }
+    public DateOnly? RoutineDate { get; set; }
+
     public List<string> Tags { get; set; } = [];
     public List<SubTask> SubTasks { get; set; } = [];
 

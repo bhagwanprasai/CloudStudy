@@ -12,6 +12,7 @@ public class TaskDbContext : DbContext
     public DbSet<TaskItem> Tasks => Set<TaskItem>();
     public DbSet<SubTask> SubTasks => Set<SubTask>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+    public DbSet<RoutineTemplate> RoutineTemplates => Set<RoutineTemplate>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -35,6 +36,20 @@ public class TaskDbContext : DbContext
             b.HasIndex(t => new { t.UserId, t.Status });
             b.HasIndex(t => new { t.UserId, t.DueDate });
             b.HasIndex(t => t.Tags).HasMethod("gin");
+            // One materialized instance per routine per date (nulls don't collide in Postgres)
+            b.HasIndex(t => new { t.RoutineTemplateId, t.RoutineDate }).IsUnique()
+                .HasFilter("\"RoutineTemplateId\" IS NOT NULL");
+        });
+
+        modelBuilder.Entity<RoutineTemplate>(b =>
+        {
+            b.Property(r => r.UserId).IsRequired();
+            b.Property(r => r.Title).HasMaxLength(200).IsRequired();
+            b.Property(r => r.Description).HasMaxLength(4000);
+            b.Property(r => r.TimeZoneId).HasMaxLength(60).IsRequired();
+            b.Property(r => r.Tags);
+            b.Property(r => r.Checklist);
+            b.HasIndex(r => new { r.UserId, r.IsActive });
         });
 
         modelBuilder.Entity<SubTask>(b =>

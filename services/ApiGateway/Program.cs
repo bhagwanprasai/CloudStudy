@@ -114,30 +114,37 @@ if (app.Environment.IsDevelopment())
         options.AddDocument("calendar", "Calendar", "/openapi/calendar.json");
         options.AddDocument("notes", "Notes", "/openapi/notes.json");
         options.AddDocument("pomodoro", "Pomodoro", "/openapi/pomodoro.json");
+        options.AddDocument("study", "Study", "/openapi/study.json");
+        options.AddDocument("workout", "Workout", "/openapi/workout.json");
     });
 }
 
-// Aggregated health: the gateway is healthy only when every downstream service is
+// Aggregated health: the gateway is healthy only when every core downstream service is.
+// Clusters listed in Health:OptionalClusters (profile-based modules) report "Disabled"
+// instead of degrading the whole gateway when their profile is off.
+var optionalClusters = new HashSet<string>(
+    builder.Configuration.GetSection("Health:OptionalClusters").Get<string[]>() ?? [], StringComparer.OrdinalIgnoreCase);
 app.MapGet("/health", async (IProxyConfigProvider proxyConfig, IHttpClientFactory httpFactory, CancellationToken ct) =>
 {
     var client = httpFactory.CreateClient("health");
     var checks = proxyConfig.GetConfig().Clusters.Select(async cluster =>
     {
+        var optional = optionalClusters.Contains(cluster.ClusterId);
         var address = cluster.Destinations!.Values.First().Address.TrimEnd('/');
         try
         {
             using var response = await client.GetAsync($"{address}/health", ct);
-            return (cluster.ClusterId,
-                Status: response.IsSuccessStatusCode ? "Healthy" : $"Unhealthy ({(int)response.StatusCode})");
+            var status = response.IsSuccessStatusCode ? "Healthy" : $"Unhealthy ({(int)response.StatusCode})";
+            return (cluster.ClusterId, Status: optional && status != "Healthy" ? "Disabled" : status);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            return (cluster.ClusterId, Status: "Unreachable");
+            return (cluster.ClusterId, Status: optional ? "Disabled" : "Unreachable");
         }
     });
 
     var results = await Task.WhenAll(checks);
-    var healthy = results.All(r => r.Status == "Healthy");
+    var healthy = results.All(r => r.Status is "Healthy" or "Disabled");
     return Results.Json(
         new
         {

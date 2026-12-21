@@ -44,6 +44,8 @@ public record EventDto(
     int RecurrenceInterval,
     DateTimeOffset? RecurrenceEndDate,
     EventSource Source,
+    string SourceKind,
+    Guid? SourceId,
     Guid? TaskId,
     string? TaskStatus,
     string? TaskPriority,
@@ -61,6 +63,8 @@ public record OccurrenceDto(
     EventColor Color,
     bool IsRecurring,
     EventSource Source,
+    string SourceKind,
+    Guid? SourceId,
     Guid? TaskId,
     string? TaskStatus,
     string? TaskPriority);

@@ -31,6 +31,7 @@ CALENDAR_DB_PASSWORD=$(rand_secret)
 NOTES_DB_PASSWORD=$(rand_secret)
 POMODORO_DB_PASSWORD=$(rand_secret)
 GATEWAY_PORT=${GATEWAY_PORT}
+SINGLE_USER=true
 EOF
   chmod 600 .env
 else

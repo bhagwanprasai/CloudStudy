@@ -26,6 +26,20 @@ public class TaskEventHandler
 
     public async Task HandleAsync(string eventType, TaskEventPayload payload, CancellationToken ct)
     {
+        // Study-review tasks get their calendar entry from StudyService's own mirror;
+        // mirroring the task too would show the same review twice.
+        if (payload.Tags?.Contains("study-review") == true)
+        {
+            var duplicate = await _db.Events.FirstOrDefaultAsync(e => e.TaskId == payload.TaskId, ct);
+            if (duplicate is not null && !duplicate.IsHidden)
+            {
+                duplicate.IsHidden = true;
+                duplicate.UpdatedAt = _time.GetUtcNow();
+                await _db.SaveChangesAsync(ct);
+            }
+            return;
+        }
+
         var entry = await _db.Events.FirstOrDefaultAsync(e => e.TaskId == payload.TaskId, ct);
 
         if (entry is not null && entry.LastTaskEventAt >= payload.OccurredAt)
@@ -49,7 +63,10 @@ public class TaskEventHandler
         entry.Title = payload.Title.Length > 200 ? payload.Title[..200] : payload.Title;
         entry.TaskStatus = payload.Status;
         entry.TaskPriority = payload.Priority;
+        entry.SourceKind = "Task";
+        entry.SourceId = payload.TaskId;
         entry.LastTaskEventAt = payload.OccurredAt;
+        entry.LastSourceEventAt = payload.OccurredAt;
         entry.UpdatedAt = _time.GetUtcNow();
 
         var window = ScheduleWindow(payload);

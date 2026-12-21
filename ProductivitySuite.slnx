@@ -5,6 +5,8 @@
     <Project Path="services/CalendarService/CalendarService.csproj" />
     <Project Path="services/NotesService/NotesService.csproj" />
     <Project Path="services/PomodoroService/PomodoroService.csproj" />
+    <Project Path="services/StudyService/StudyService.csproj" />
+    <Project Path="services/WorkoutService/WorkoutService.csproj" />
     <Project Path="services/TaskService/TaskService.csproj" />
   </Folder>
   <Folder Name="/shared/">

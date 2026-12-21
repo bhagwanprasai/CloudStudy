@@ -9,6 +9,7 @@ builder.AddPostgresDb<CalendarDbContext>();
 
 builder.Services.AddScoped<EventService>();
 builder.Services.AddScoped<TaskEventHandler>();
+builder.Services.AddScoped<CalendarEventHandler>();
 
 var app = builder.Build();
 

@@ -10,9 +10,9 @@ public class CalendarValidationException(string field, string message) : Excepti
     public string Field { get; } = field;
 }
 
-/// <summary>Thrown when trying to edit an entry that TaskService owns.</summary>
+/// <summary>Thrown when trying to edit an entry that another service owns (task/study/workout mirror).</summary>
 public class TaskOwnedEventException()
-    : Exception("This entry mirrors a task. Change it through the Tasks API (e.g. PATCH /api/tasks/{id}/schedule).");
+    : Exception("This entry mirrors an item owned by another module. Change it there (e.g. reschedule the task/workout/study review in its own service).");
 
 public class EventService
 {
@@ -166,7 +166,7 @@ public class EventService
     {
         var ev = await Visible(userId).FirstOrDefaultAsync(e => e.Id == id);
         if (ev is null) return null;
-        if (ev.Source == EventSource.Task) throw new TaskOwnedEventException();
+        if (ev.Source != EventSource.Manual) throw new TaskOwnedEventException();
 
         Apply(ev, dto.Title, dto.Description, dto.Location, dto.Start, dto.End, dto.IsAllDay, dto.Color,
             dto.ReminderMinutesBefore, dto.Recurrence, dto.RecurrenceInterval, dto.RecurrenceEndDate);
@@ -178,7 +178,7 @@ public class EventService
     {
         var ev = await Visible(userId).FirstOrDefaultAsync(e => e.Id == id);
         if (ev is null) return false;
-        if (ev.Source == EventSource.Task) throw new TaskOwnedEventException();
+        if (ev.Source != EventSource.Manual) throw new TaskOwnedEventException();
 
         _db.Events.Remove(ev);
         await _db.SaveChangesAsync();
@@ -271,10 +271,12 @@ public class EventService
 
     private static OccurrenceDto ToOccurrence(CalendarEvent e, DateTimeOffset start, DateTimeOffset end) => new(
         e.Id, e.Title, e.Location, start, end, e.IsAllDay, e.Color,
-        e.Recurrence != RecurrenceFrequency.None, e.Source, e.TaskId, e.TaskStatus, e.TaskPriority);
+        e.Recurrence != RecurrenceFrequency.None, e.Source, e.SourceKind ?? e.Source.ToString(), e.SourceId ?? e.TaskId,
+        e.TaskId, e.TaskStatus, e.TaskPriority);
 
     private static EventDto ToDto(CalendarEvent e) => new(
         e.Id, e.Title, e.Description, e.Location, e.Start, e.End, e.IsAllDay, e.Color, e.ReminderMinutesBefore,
-        e.Recurrence, e.RecurrenceInterval, e.RecurrenceEndDate, e.Source, e.TaskId, e.TaskStatus, e.TaskPriority,
+        e.Recurrence, e.RecurrenceInterval, e.RecurrenceEndDate, e.Source, e.SourceKind ?? e.Source.ToString(),
+        e.SourceId ?? e.TaskId, e.TaskId, e.TaskStatus, e.TaskPriority,
         e.CreatedAt, e.UpdatedAt);
 }

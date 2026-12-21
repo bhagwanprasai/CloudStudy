@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-SERVICES=(AuthService TaskService CalendarService NotesService PomodoroService ApiGateway)
+SERVICES=(AuthService TaskService CalendarService NotesService PomodoroService StudyService WorkoutService ApiGateway)
 LOG_DIR=.logs
 PID_FILE=$LOG_DIR/pids
 

@@ -12,7 +12,7 @@ public class TaskValidationException(string field, string message) : Exception(m
     public string Field { get; } = field;
 }
 
-public class TaskItemService
+public partial class TaskItemService
 {
     private const int MaxTags = 20;
     private const int MaxTagLength = 50;
@@ -32,12 +32,15 @@ public class TaskItemService
 
     public async Task<PagedResult<TaskDto>> QueryAsync(string userId, TaskQueryDto q)
     {
+        await EnsureRoutinesTodayAsync(userId);
         var tasks = UserTasks(userId);
 
         if (!q.IncludeArchived)
             tasks = tasks.Where(t => !t.IsArchived);
         if (!q.IncludeCompleted)
             tasks = tasks.Where(t => t.Status != TaskItemStatus.Done && t.Status != TaskItemStatus.Cancelled);
+        if (q.RoutineOnly)
+            tasks = tasks.Where(t => t.RoutineTemplateId != null);
         if (q.Status is { } status)
             tasks = tasks.Where(t => t.Status == status);
         if (q.Priority is { } priority)
@@ -98,6 +101,7 @@ public class TaskItemService
     // Tasks due today (in the caller's time zone) plus anything overdue
     public async Task<List<TaskDto>> GetTodayAsync(string userId, TimeZoneInfo tz)
     {
+        await EnsureRoutinesTodayAsync(userId);
         var (_, endOfToday) = DayBounds(tz);
         var now = Now;
 
@@ -169,6 +173,9 @@ public class TaskItemService
 
     public async Task<TaskDto> CreateAsync(string userId, CreateTaskDto dto)
     {
+        if (dto.IsRoutine)
+            return await CreateRoutineFromTaskAsync(userId, dto);
+
         var task = new TaskItem
         {
             UserId = userId,
@@ -301,6 +308,18 @@ public class TaskItemService
     {
         var task = await FindAsync(userId, id);
         if (task is null) return false;
+
+        // A routine instance is a tombstone when "deleted": hard-removing it would let
+        // the materializer resurrect it today. Cancel it instead (row kept, hidden upstream).
+        if (task.RoutineTemplateId is not null)
+        {
+            task.Status = TaskItemStatus.Cancelled;
+            task.CompletedAt = null;
+            Touch(task);
+            AddEvent(TaskEventTypes.Updated, task);
+            await _db.SaveChangesAsync();
+            return true;
+        }
 
         AddEvent(TaskEventTypes.Deleted, task);
         _db.Tasks.Remove(task);
@@ -488,7 +507,7 @@ public class TaskItemService
     {
         var payload = new TaskEventPayload(
             task.Id, task.UserId, task.Title, task.Status.ToString(), task.Priority.ToString(),
-            task.StartDate, task.DueDate, task.IsAllDay, task.EstimatedMinutes, task.IsArchived, Now);
+            task.StartDate, task.DueDate, task.IsAllDay, task.EstimatedMinutes, task.IsArchived, Now, task.Tags);
 
         _db.OutboxMessages.Add(new OutboxMessage
         {
@@ -529,6 +548,7 @@ public class TaskItemService
         t.Id, t.Title, t.Description, t.Status, t.Priority,
         t.StartDate, t.DueDate, t.IsAllDay, t.EstimatedMinutes, t.ReminderAt,
         t.Recurrence, t.RecurrenceInterval, t.RecurrenceEndDate, t.RecurrenceSeriesId,
+        t.RoutineTemplateId, t.RoutineDate,
         t.Tags,
         t.SubTasks.OrderBy(s => s.Order).Select(s => new SubTaskDto(s.Id, s.Title, s.IsCompleted, s.Order)).ToList(),
         IsOverdue: t.DueDate < Now && t.Status is not (TaskItemStatus.Done or TaskItemStatus.Cancelled),

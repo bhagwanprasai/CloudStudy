@@ -24,10 +24,14 @@ public class CalendarDbContext : DbContext
             b.Property(e => e.Source).HasConversion<string>().HasMaxLength(20);
             b.Property(e => e.TaskStatus).HasMaxLength(20);
             b.Property(e => e.TaskPriority).HasMaxLength(20);
+            b.Property(e => e.SourceKind).HasMaxLength(30);
 
             b.HasIndex(e => new { e.UserId, e.Start, e.End });
             // One calendar entry per task
             b.HasIndex(e => e.TaskId).IsUnique().HasFilter("\"TaskId\" IS NOT NULL");
+            // One calendar entry per (module kind, source entity)
+            b.HasIndex(e => new { e.SourceKind, e.SourceId }).IsUnique()
+                .HasFilter("\"SourceKind\" IS NOT NULL AND \"SourceId\" IS NOT NULL");
         });
     }
 }
