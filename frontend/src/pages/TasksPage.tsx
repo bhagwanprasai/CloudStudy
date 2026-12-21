@@ -1,13 +1,20 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { api, ApiError } from '../api/client'
-import type { PagedResult, Task, TaskPriority, TaskStats } from '../api/types'
+import type { PagedResult, Routine, Task, TaskPriority, TaskStats } from '../api/types'
 import TaskEditModal from '../components/TaskEditModal'
 
-type Tab = 'all' | 'today' | 'upcoming' | 'overdue' | 'done'
+type Tab = 'all' | 'today' | 'upcoming' | 'overdue' | 'done' | 'routines'
 
 const PRIORITIES: TaskPriority[] = ['Low', 'Medium', 'High', 'Urgent']
+const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const RECURRENCES = ['None', 'Daily', 'Weekly', 'Monthly', 'Yearly'] as const
+const DURATIONS = [15, 30, 45, 60, 90, 120, 240]
+const pad2 = (n: number) => String(n).padStart(2, '0')
+const localDateStr = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 
 export default function TasksPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
   const [tab, setTab] = useState<Tab>('all')
   const [tasks, setTasks] = useState<Task[]>([])
   const [stats, setStats] = useState<TaskStats | null>(null)
@@ -16,10 +23,25 @@ export default function TasksPage() {
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [editing, setEditing] = useState<Task | null>(null)
+  const [routines, setRoutines] = useState<Routine[]>([])
 
+  // --- Task composer state (single form for tasks, recurring tasks, and routines) ---
   const [title, setTitle] = useState('')
-  const [due, setDue] = useState('')
+  const [date, setDate] = useState('')
+  const [startTime, setStartTime] = useState('09:00')
+  const [endTime, setEndTime] = useState('09:30')
+  const [allDay, setAllDay] = useState(false)
   const [priority, setPriority] = useState<TaskPriority>('Medium')
+  const [estimatedMinutes, setEstimatedMinutes] = useState(30)
+  const [recurrence, setRecurrence] = useState<(typeof RECURRENCES)[number]>('None')
+  const [recurrenceInterval, setRecurrenceInterval] = useState(1)
+  const [recurrenceEnd, setRecurrenceEnd] = useState('')
+  const [reminder, setReminder] = useState('none') // minutes before start: none|15|60|1440
+  const [tagsText, setTagsText] = useState('')
+  const [subtasksText, setSubtasksText] = useState('')
+  const [isRoutine, setIsRoutine] = useState(false)
+  const [weekdays, setWeekdays] = useState(() => 1 << ((new Date().getDay() + 6) % 7))
+  const [formError, setFormError] = useState<string | null>(null)
 
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
 
@@ -28,7 +50,10 @@ export default function TasksPage() {
     setError(null)
     try {
       let items: Task[]
-      if (tab === 'today') {
+      if (tab === 'routines') {
+        const page = await api<PagedResult<Task>>('/api/tasks?routineOnly=true&pageSize=100&sortBy=dueDate')
+        items = page.items
+      } else if (tab === 'today') {
         items = await api<Task[]>(`/api/tasks/today?tz=${encodeURIComponent(tz)}`)
       } else if (tab === 'upcoming') {
         items = await api<Task[]>(`/api/tasks/upcoming?days=7&tz=${encodeURIComponent(tz)}`)
@@ -63,8 +88,29 @@ export default function TasksPage() {
     }
   }, [tz])
 
+  const loadRoutines = useCallback(async () => {
+    try {
+      setRoutines(await api<Routine[]>('/api/tasks/routines'))
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to load routines')
+    }
+  }, [])
+
+  useEffect(() => { if (tab === 'routines') loadRoutines() }, [tab, loadRoutines])
   useEffect(() => { load() }, [load])
   useEffect(() => { loadStats() }, [loadStats])
+  // Deep link from Home: /tasks?task=<id> opens that task's editor.
+  useEffect(() => {
+    const id = searchParams.get('task')
+    if (!id) return
+    const t = tasks.find(x => x.id === id)
+    if (t) {
+      setEditing(t)
+      const next = new URLSearchParams(searchParams)
+      next.delete('task')
+      setSearchParams(next, { replace: true })
+    }
+  }, [tasks, searchParams, setSearchParams])
   useEffect(() => {
     if (!toast) return
     const id = setTimeout(() => setToast(null), 3500)
@@ -73,22 +119,68 @@ export default function TasksPage() {
 
   async function addTask(e: FormEvent) {
     e.preventDefault()
-    if (!title.trim()) return
+    setFormError(null)
+    if (!title.trim()) { setFormError('Give the task a title'); return }
+    if (isRoutine && weekdays === 0) { setFormError('Pick at least one weekday for the routine'); return }
+
+    const todayStr = localDateStr(new Date())
+    let startDate: Date | null = null
+    let dueDate: Date | null = null
+    if (date) {
+      startDate = new Date(allDay ? `${date}T00:00:00` : `${date}T${startTime}:00`)
+      dueDate = allDay ? startDate : new Date(`${date}T${endTime}:00`)
+      if (!allDay && dueDate <= startDate) { setFormError('End time must be after start time'); return }
+    } else if (isRoutine && !allDay) {
+      // Routine time-of-day with no explicit date means today at the start time.
+      dueDate = new Date(`${todayStr}T${startTime}:00`)
+    } else if (!isRoutine && recurrence !== 'None') {
+      // A recurring task needs an anchor date: default to today.
+      dueDate = new Date(allDay ? `${todayStr}T00:00:00` : `${todayStr}T${endTime}:00`)
+      startDate = allDay ? dueDate : new Date(`${todayStr}T${startTime}:00`)
+    }
+
+    const reminderAt = reminder !== 'none' && (startDate ?? dueDate)
+      ? new Date((startDate ?? dueDate)!.getTime() - Number(reminder) * 60000)
+      : null
+
     try {
-      await api('/api/tasks', {
+      const created = await api<Task>('/api/tasks', {
         method: 'POST',
         body: JSON.stringify({
           title: title.trim(),
           priority,
-          dueDate: due ? new Date(due).toISOString() : null,
+          startDate: startDate?.toISOString() ?? null,
+          dueDate: dueDate?.toISOString() ?? null,
+          isAllDay: allDay,
+          estimatedMinutes,
+          reminderAt: reminderAt?.toISOString() ?? null,
+          recurrence: isRoutine ? 'None' : recurrence,
+          recurrenceInterval: recurrence === 'None' ? 1 : Math.max(1, recurrenceInterval),
+          recurrenceEndDate: !isRoutine && recurrence !== 'None' && recurrenceEnd
+            ? new Date(`${recurrenceEnd}T23:59:59`).toISOString() : null,
+          tags: tagsText.split(',').map(t => t.trim()).filter(Boolean),
+          subTasks: subtasksText.split('\n').map(t => t.trim()).filter(Boolean),
+          isRoutine,
+          weekdays: isRoutine ? weekdays : null,
+          timeZoneId: tz,
         }),
       })
       setTitle('')
-      setDue('')
-      setPriority('Medium')
-      await Promise.all([load(), loadStats()])
+      setSubtasksText('')
+      setTagsText('')
+      setRecurrence('None')
+      setRecurrenceInterval(1)
+      setRecurrenceEnd('')
+      setIsRoutine(false)
+      if (isRoutine) {
+        const isToday = created.routineDate === todayStr
+        setToast(isToday
+          ? 'Routine created — today\'s instance was added'
+          : 'Routine created — instances appear on scheduled weekdays')
+      }
+      await Promise.all([load(), loadStats(), loadRoutines()])
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not create task')
+      setFormError(err instanceof ApiError ? err.message : 'Could not create task')
     }
   }
 
@@ -137,6 +229,44 @@ export default function TasksPage() {
     }
   }
 
+  async function skipTask(t: Task) {
+    try {
+      await api(`/api/tasks/${t.id}/status`, { method: 'PATCH', body: JSON.stringify({ status: 'Cancelled' }) })
+      setToast(`Skipped today — it won't come back until tomorrow`)
+      await Promise.all([load(), loadStats()])
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not skip task')
+    }
+  }
+
+  async function toggleRoutine(r: Routine) {
+    try {
+      await api(`/api/tasks/routines/${r.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          title: r.title, description: r.description, weekdays: r.weekdays,
+          timeOfDayMinutes: r.timeOfDayMinutes, estimatedMinutes: r.estimatedMinutes,
+          priority: r.priority, reminderMinutesBefore: r.reminderMinutesBefore,
+          tags: r.tags, checklist: r.checklist, startDate: r.startDate, endDate: r.endDate,
+          timeZoneId: r.timeZoneId, isActive: !r.isActive,
+        }),
+      })
+      await loadRoutines()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not update routine')
+    }
+  }
+
+  async function removeRoutine(r: Routine) {
+    if (!window.confirm(`Delete routine “${r.title}”? Today's instance stays as a normal task.`)) return
+    try {
+      await api(`/api/tasks/routines/${r.id}`, { method: 'DELETE' })
+      setRoutines(prev => prev.filter(x => x.id !== r.id))
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not delete routine')
+    }
+  }
+
   return (
     <>
       <div className="page-head">
@@ -152,18 +282,94 @@ export default function TasksPage() {
           value={search} onChange={e => setSearch(e.target.value)} />
       </div>
 
-      <form className="card task-add" onSubmit={addTask}>
-        <input className="input" placeholder="Add a task and press Enter…" value={title}
-          onChange={e => setTitle(e.target.value)} aria-label="Task title" />
-        <input className="input" type="datetime-local" value={due} onChange={e => setDue(e.target.value)} aria-label="Due date" />
-        <select className="input" value={priority} onChange={e => setPriority(e.target.value as TaskPriority)} aria-label="Priority">
-          {PRIORITIES.map(p => <option key={p} value={p}>{p}</option>)}
-        </select>
-        <button className="btn btn-primary" type="submit">Add</button>
+      <form className="card task-add-v2" onSubmit={addTask}>
+        {formError && <div className="error-banner" style={{ marginBottom: 0 }}>{formError}</div>}
+        <div className="task-add-row">
+          <input className="input" placeholder="Add a task… (press Enter)" value={title}
+            onChange={e => setTitle(e.target.value)} aria-label="Task title" />
+          <button className="btn btn-primary" type="submit" disabled={!title.trim()}>Add task</button>
+        </div>
+        <div className="task-add-controls">
+          <label>Due date
+            <input className="input" type="date" value={date} onChange={e => setDate(e.target.value)} aria-label="Due date" />
+          </label>
+          {!allDay && (
+            <>
+              <label>Start
+                <input className="input" type="time" value={startTime} onChange={e => setStartTime(e.target.value)} aria-label="Start time" />
+              </label>
+              <label>End
+                <input className="input" type="time" value={endTime} onChange={e => setEndTime(e.target.value)} aria-label="End time" />
+              </label>
+            </>
+          )}
+          <label className="check">
+            <input type="checkbox" checked={allDay} onChange={e => setAllDay(e.target.checked)} /> All-day
+          </label>
+          <label>Priority
+            <select className="input" value={priority} onChange={e => setPriority(e.target.value as TaskPriority)} aria-label="Priority">
+              {PRIORITIES.map(p => <option key={p} value={p}>{p}</option>)}
+            </select>
+          </label>
+          <label>Duration
+            <select className="input" value={estimatedMinutes} onChange={e => setEstimatedMinutes(Number(e.target.value))} aria-label="Estimated minutes">
+              {DURATIONS.map(m => <option key={m} value={m}>{m} min</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="task-add-controls">
+          <label>Repeats
+            <select className="input" value={recurrence} disabled={isRoutine}
+              onChange={e => setRecurrence(e.target.value as (typeof RECURRENCES)[number])} aria-label="Recurrence">
+              {RECURRENCES.map(r => <option key={r} value={r}>{r === 'None' ? 'Does not repeat' : `Every ${r.toLowerCase().replace('daily', 'day').replace('weekly', 'week').replace('monthly', 'month').replace('yearly', 'year')}`}</option>)}
+            </select>
+          </label>
+          {recurrence !== 'None' && !isRoutine && (
+            <>
+              <label>Every #
+                <input className="input" type="number" min={1} max={365} style={{ width: 72 }}
+                  value={recurrenceInterval} onChange={e => setRecurrenceInterval(Number(e.target.value))} aria-label="Recurrence interval" />
+              </label>
+              <label>Until
+                <input className="input" type="date" value={recurrenceEnd} onChange={e => setRecurrenceEnd(e.target.value)} aria-label="Recurrence end date" />
+              </label>
+            </>
+          )}
+          <label>Remind me
+            <select className="input" value={reminder} onChange={e => setReminder(e.target.value)} aria-label="Reminder">
+              <option value="none">No reminder</option>
+              <option value="15">15 min before</option>
+              <option value="60">1 hour before</option>
+              <option value="1440">1 day before</option>
+            </select>
+          </label>
+          <label style={{ flex: '1 1 180px' }}>Tags
+            <input className="input" placeholder="work, urgent…" value={tagsText}
+              onChange={e => setTagsText(e.target.value)} aria-label="Tags" />
+          </label>
+        </div>
+        <div className="task-add-controls">
+          <label className="check">
+            <input type="checkbox" checked={isRoutine}
+              onChange={e => setIsRoutine(e.target.checked)} aria-label="Make this a routine" />
+            <span><strong>Routine</strong> <span className="muted">— repeats on chosen weekdays as its own task each day (manage under the Routines tab)</span></span>
+          </label>
+          {isRoutine && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} role="group" aria-label="Routine weekdays">
+              {DAY_LABELS.map((d, i) => (
+                <button key={d} type="button" className={`tab${weekdays & (1 << i) ? ' active' : ''}`}
+                  onClick={() => setWeekdays(prev => (prev & (1 << i) ? prev & ~(1 << i) : prev | (1 << i)))}>{d}</button>
+              ))}
+            </div>
+          )}
+        </div>
+        <textarea className="input" rows={2} value={subtasksText} onChange={e => setSubtasksText(e.target.value)}
+          aria-label="Subtasks or checklist"
+          placeholder={isRoutine ? 'Routine checklist — one item per line (optional)' : 'Subtasks — one per line (optional)'} />
       </form>
 
       <div className="tabs" role="tablist">
-        {([['all', 'All'], ['today', 'Today'], ['upcoming', 'Upcoming'], ['overdue', 'Overdue'], ['done', 'Done']] as [Tab, string][]).map(([key, label]) => (
+        {([['all', 'All'], ['today', 'Today'], ['upcoming', 'Upcoming'], ['overdue', 'Overdue'], ['done', 'Done'], ['routines', 'Routines']] as [Tab, string][]).map(([key, label]) => (
           <button key={key} role="tab" aria-selected={tab === key}
             className={`tab${tab === key ? ' active' : ''}`}
             onClick={() => setTab(key)}>{label}</button>
@@ -172,6 +378,61 @@ export default function TasksPage() {
 
       {error && <div className="error-banner">{error}</div>}
 
+      {tab === 'routines' ? (
+        <div style={{ display: 'grid', gap: 12 }}>
+          <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+            Routines are just tasks with a weekday schedule — create one from the task box above by ticking
+            <strong> Routine</strong> and picking days. Each scheduled day materializes a normal task (with the ↻ badge)
+            that shows up in Today and on the Calendar. Skip an instance from its task row (⏭) and it stays gone today.
+          </p>
+          {routines.length === 0 ? (
+            <div className="card empty">No routines yet. Tick “Routine” in the task box above — e.g. “Morning pages”, Mon–Fri at 07:00.</div>
+          ) : routines.map(r => (
+            <div key={r.id} className="card" style={{ padding: '14px 16px', opacity: r.isActive ? 1 : 0.65 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                <div>
+                  <strong>{r.title}</strong>
+                  <div className="task-meta" style={{ marginTop: 6 }}>
+                    {DAY_LABELS.map((d, i) => (
+                      <span key={d} className="chip" style={r.weekdays & (1 << i)
+                        ? { background: 'var(--accent)', color: '#fff' }
+                        : { background: 'var(--surface-2)' }}>{d}</span>
+                    ))}
+                    <span>{r.timeOfDayMinutes == null
+                      ? 'All-day'
+                      : `${String(Math.floor(r.timeOfDayMinutes / 60)).padStart(2, '0')}:${String(r.timeOfDayMinutes % 60).padStart(2, '0')} · ${r.estimatedMinutes}m`}</span>
+                    {!r.isActive && <span className="chip" style={{ background: 'var(--surface-2)' }}>Paused</span>}
+                    <span title="Current streak of completed scheduled days">🔥 {r.currentStreakDays}d streak</span>
+                    <span>{r.completedLast7}/{r.scheduledLast7} this week</span>
+                    <span>{r.completionPercent30}% (30d)</span>
+                    {r.checklist.length > 0 && <span>{r.checklist.length} checklist items</span>}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button className="btn btn-ghost btn-sm" onClick={() => toggleRoutine(r)}>{r.isActive ? 'Pause' : 'Resume'}</button>
+                  <button className="btn btn-danger btn-sm" onClick={() => removeRoutine(r)}>Delete</button>
+                </div>
+              </div>
+            </div>
+          ))}
+
+          <div className="card">
+            <div style={{ padding: '12px 16px 4px' }}>
+              <strong>Routine tasks</strong>
+              <span className="muted" style={{ fontSize: 13 }}> — instances materialized from the templates above (normal tasks don't appear here)</span>
+            </div>
+            {tasks.length === 0 ? (
+              <div className="empty" style={{ padding: 20 }}>No routine instances yet.</div>
+            ) : (
+              <div className="task-list">
+                {tasks.map(t => (
+                  <TaskRow key={t.id} task={t} onEdit={() => setEditing(t)} onComplete={complete} onReopen={reopen} onDelete={remove} onDuplicate={duplicate} onSkip={skipTask} />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
       <div className="card">
         {loading ? (
           <div className="empty">Loading…</div>
@@ -180,11 +441,13 @@ export default function TasksPage() {
         ) : (
           <div className="task-list">
             {tasks.map(t => (
-              <TaskRow key={t.id} task={t} onEdit={() => setEditing(t)} onComplete={complete} onReopen={reopen} onDelete={remove} onDuplicate={duplicate} />
+              <TaskRow key={t.id} task={t} onEdit={() => setEditing(t)} onComplete={complete} onReopen={reopen} onDelete={remove} onDuplicate={duplicate} onSkip={skipTask} />
             ))}
           </div>
         )}
       </div>
+
+      )}
 
       {editing && (
         <TaskEditModal
@@ -199,13 +462,14 @@ export default function TasksPage() {
   )
 }
 
-function TaskRow({ task, onEdit, onComplete, onReopen, onDelete, onDuplicate }: {
+function TaskRow({ task, onEdit, onComplete, onReopen, onDelete, onDuplicate, onSkip }: {
   task: Task
   onEdit: () => void
   onComplete: (t: Task) => void
   onReopen: (t: Task) => void
   onDelete: (t: Task) => void
   onDuplicate: (t: Task) => void
+  onSkip: (t: Task) => void
 }): ReactNode {
   const done = task.status === 'Done'
   const due = task.dueDate ? new Date(task.dueDate) : null
@@ -216,9 +480,11 @@ function TaskRow({ task, onEdit, onComplete, onReopen, onDelete, onDuplicate }: 
   const subDone = task.subTasks.filter(s => s.isCompleted).length
 
   return (
-    <div className="task-row">
-      <input type="checkbox" className="task-check" checked={done}
-        onChange={() => (done ? onReopen(task) : onComplete(task))} aria-label={done ? 'Reopen task' : 'Complete task'} />
+    <div className="task-row task-row-clickable" onClick={onEdit} title="Click to edit">
+      <span onClick={e => e.stopPropagation()} style={{ display: 'inline-flex' }}>
+        <input type="checkbox" className="task-check" checked={done}
+          onChange={() => (done ? onReopen(task) : onComplete(task))} aria-label={done ? 'Reopen task' : 'Complete task'} />
+      </span>
       <div style={{ flex: 1, minWidth: 0 }}>
         <button className={`task-title task-link${done ? ' done' : ''}`} onClick={onEdit} title="Edit task">
           {task.title}
@@ -231,13 +497,18 @@ function TaskRow({ task, onEdit, onComplete, onReopen, onDelete, onDuplicate }: 
             </span>
           )}
           {recurring && <span title={`Repeats ${task.recurrence.toLowerCase()}`}>🔁 {task.recurrence}</span>}
+          {task.routineTemplateId && <span title="Materialized from a routine template">↻ Routine{task.routineDate ? ` · ${task.routineDate}` : ''}</span>}
           {task.reminderAt && <span title={`Reminder ${new Date(task.reminderAt).toLocaleString()}`}>🔔 {new Date(task.reminderAt).toLocaleDateString()}</span>}
           {task.tags.map(tag => <span key={tag} className="chip" style={{ background: 'var(--surface-2)' }}>#{tag}</span>)}
           {task.subTasks.length > 0 && <span>{subDone}/{task.subTasks.length} subtasks</span>}
         </div>
       </div>
-      <button className="icon-btn" title="Duplicate task" aria-label="Duplicate task" onClick={() => onDuplicate(task)}>⧉</button>
-      <button className="icon-btn" title="Delete task" aria-label="Delete task" onClick={() => onDelete(task)}>🗑</button>
+      {task.routineTemplateId && !done && task.status !== 'Cancelled' && (
+        <button className="icon-btn" title="Skip today (won't be recreated today)" aria-label="Skip today" onClick={e => { e.stopPropagation(); onSkip(task) }}>⏭</button>
+      )}
+      <button className="icon-btn" title="Edit task" aria-label="Edit task" onClick={e => { e.stopPropagation(); onEdit() }}>✎</button>
+      <button className="icon-btn" title="Duplicate task" aria-label="Duplicate task" onClick={e => { e.stopPropagation(); onDuplicate(task) }}>⧉</button>
+      <button className="icon-btn" title="Delete task" aria-label="Delete task" onClick={e => { e.stopPropagation(); onDelete(task) }}>🗑</button>
     </div>
   )
 }

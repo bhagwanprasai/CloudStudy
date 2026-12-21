@@ -1,0 +1,31 @@
+import type { ReactNode } from 'react'
+import HomePage from '../pages/HomePage'
+import TasksPage from '../pages/TasksPage'
+import CalendarPage from '../pages/CalendarPage'
+import NotesPage from '../pages/NotesPage'
+import PomodoroPage from '../pages/PomodoroPage'
+import StudyPage from '../pages/StudyPage'
+import WorkoutPage from '../pages/WorkoutPage'
+
+export interface ModuleDef {
+  id: string
+  label: string
+  icon: string
+  path: string
+  /** Gateway cluster id; when set, the nav entry hides if that service is not Healthy. */
+  service?: string
+  element: ReactNode
+}
+
+// Adding a module = add a page + one entry here. Core modules have no `service`
+// gate; optional (profile-based) modules name their gateway cluster so the layout
+// can hide them when the deployment doesn't run them (see Layout's /health check).
+export const MODULES: ModuleDef[] = [
+  { id: 'home', label: 'Home', icon: '⌂', path: '/', element: <HomePage /> },
+  { id: 'tasks', label: 'Tasks', icon: '✓', path: '/tasks', service: 'tasks', element: <TasksPage /> },
+  { id: 'calendar', label: 'Calendar', icon: '▦', path: '/calendar', service: 'calendar', element: <CalendarPage /> },
+  { id: 'notes', label: 'Notes', icon: '✎', path: '/notes', service: 'notes', element: <NotesPage /> },
+  { id: 'pomodoro', label: 'Pomodoro', icon: '◔', path: '/pomodoro', service: 'pomodoro', element: <PomodoroPage /> },
+  { id: 'study', label: 'Study', icon: '🎓', path: '/study', service: 'study', element: <StudyPage /> },
+  { id: 'workout', label: 'Workout', icon: '🏋', path: '/workout', service: 'workout', element: <WorkoutPage /> },
+]

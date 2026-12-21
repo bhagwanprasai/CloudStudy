@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type DragEvent } from 'react'
 import { api, ApiError } from '../api/client'
 import type { Occurrence, EventColor, EventDto, TimeSlot, Conflict } from '../api/types'
 
@@ -27,7 +27,12 @@ const addDays = (d: Date, n: number) => { const c = new Date(d); c.setDate(c.get
 const iso = (d: Date) => d.toISOString()
 const dateKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
-interface DragPayload { id: string; source: 'Manual' | 'Task'; recurring: boolean; start: string; end: string }
+interface DragPayload { id: string; source: Occurrence['source']; recurring: boolean; start: string; end: string }
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+const SOURCE_ICON: Record<string, string> = { Task: '✓ ', Study: '🎓 ', Workout: '🏋 ' }
+const SOURCE_LABEL: Record<string, string> = { Task: 'task', Study: 'study review', Workout: 'workout', Manual: 'event' }
 
 export default function CalendarPage() {
   const [view, setView] = useState<View>('month')
@@ -36,6 +41,7 @@ export default function CalendarPage() {
   const [conflicts, setConflicts] = useState<Conflict[]>([])
   const [freeSlots, setFreeSlots] = useState<TimeSlot[]>([])
   const [selected, setSelected] = useState<Occurrence | null>(null)
+  const [selectedDay, setSelectedDay] = useState<Date | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const [bannerDismissed, setBannerDismissed] = useState(false)
@@ -45,6 +51,9 @@ export default function CalendarPage() {
   const [startTime, setStartTime] = useState('09:00')
   const [endTime, setEndTime] = useState('09:30')
   const [color, setColor] = useState<EventColor>('Blue')
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const titleRef = useRef<HTMLInputElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
 
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
 
@@ -85,6 +94,14 @@ export default function CalendarPage() {
   }, [range, view, cursor, tz])
 
   useEffect(() => { load() }, [load])
+  // Fresh range => fresh conflict banner; scroll week/day to a sane hour instead of midnight.
+  useEffect(() => { setBannerDismissed(false) }, [view, cursor])
+  useEffect(() => {
+    if (view === 'month') return
+    const nowHour = new Date().getHours()
+    const el = scrollRef.current
+    if (el) el.scrollTop = Math.max(0, nowHour - 1) * HOUR_PX
+  }, [view])
   useEffect(() => {
     if (!toast) return
     const id = setTimeout(() => setToast(null), 3500)
@@ -101,27 +118,94 @@ export default function CalendarPage() {
     })
   }, [events])
 
+  // Clicking a day/hour pre-fills the event form (date, and time for hour cells).
+  const panelOpen = selectedDay !== null || selected !== null || editingId !== null
+
+  function selectDay(day: Date, hour?: number) {
+    setSelected(null)
+    setSelectedDay(startOfDay(day))
+    setEditingId(null)
+    setDate(dateKey(day))
+    if (hour !== undefined) {
+      setStartTime(`${pad2(hour)}:00`)
+      setEndTime(`${pad2(hour)}:${hour === 23 ? '30' : '30'}`)
+    }
+    requestAnimationFrame(() => titleRef.current?.focus())
+  }
+
+  async function startEdit(ev: Occurrence) {
+    try {
+      const full = await api<EventDto>(`/api/calendar/events/${ev.eventId}`)
+      setEditingId(full.id)
+      setSelected(null)
+      setSelectedDay(startOfDay(new Date(full.start)))
+      setTitle(full.title)
+      setDate(dateKey(new Date(full.start)))
+      setStartTime(new Date(full.start).toTimeString().slice(0, 5))
+      setEndTime(new Date(full.end).getTime() > new Date(full.start).getTime()
+        ? new Date(full.end).toTimeString().slice(0, 5) : '09:30')
+      setColor(full.color)
+      requestAnimationFrame(() => titleRef.current?.focus())
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not load event')
+    }
+  }
+
+  function cancelEdit() {
+    setEditingId(null)
+    setTitle('')
+    setDate('')
+  }
+
   async function addEvent(e: FormEvent) {
     e.preventDefault()
     if (!title.trim() || !date) return
+    const start = new Date(`${date}T${startTime}:00`)
+    const end = new Date(`${date}T${endTime}:00`)
+    if (!(end.getTime() > start.getTime())) {
+      setError('End time must be after start time')
+      return
+    }
     try {
-      await api('/api/calendar/events', {
-        method: 'POST',
-        body: JSON.stringify({
-          title: title.trim(),
-          start: new Date(`${date}T${startTime}:00`).toISOString(),
-          end: new Date(`${date}T${endTime}:00`).toISOString(),
-          color,
-        }),
-      })
-      setTitle('')
+      if (editingId) {
+        const full = await api<EventDto>(`/api/calendar/events/${editingId}`)
+        await api(`/api/calendar/events/${editingId}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            title: title.trim(),
+            start: start.toISOString(),
+            end: end.toISOString(),
+            description: full.description,
+            location: full.location,
+            isAllDay: full.isAllDay,
+            color,
+            reminderMinutesBefore: full.reminderMinutesBefore,
+            recurrence: full.recurrence,
+            recurrenceInterval: full.recurrenceInterval,
+            recurrenceEndDate: full.recurrenceEndDate,
+          }),
+        })
+        setToast('Event updated')
+      } else {
+        await api('/api/calendar/events', {
+          method: 'POST',
+          body: JSON.stringify({
+            title: title.trim(),
+            start: start.toISOString(),
+            end: end.toISOString(),
+            color,
+          }),
+        })
+      }
+      cancelEdit()
       await load()
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not create event')
+      setError(err instanceof ApiError ? err.message : 'Could not save event')
     }
   }
 
   async function deleteEvent(id: string) {
+    if (!window.confirm('Delete this event?')) return
     try {
       await api(`/api/calendar/events/${id}`, { method: 'DELETE' })
       setSelected(null)
@@ -141,7 +225,7 @@ export default function CalendarPage() {
   async function reschedule(p: DragPayload, newStart: Date) {
     const duration = new Date(p.end).getTime() - new Date(p.start).getTime()
     const newEnd = new Date(newStart.getTime() + duration)
-    if (p.source === 'Task') { setToast('That event mirrors a task — reschedule the task instead'); return }
+    if (p.source !== 'Manual') { setToast(`That event mirrors a ${SOURCE_LABEL[p.source] ?? p.source} — reschedule it in its own module instead`); return }
     if (p.recurring) { setToast('Recurring event series — edit it to change all occurrences'); return }
     try {
       const full = await api<EventDto>(`/api/calendar/events/${p.id}`)
@@ -194,8 +278,15 @@ export default function CalendarPage() {
     else setCursor(addDays(cursor, dir))
   }
 
-  const allDayFor = (day: Date) => eventsOn(day).filter(e => e.isAllDay)
-  const timedFor = (day: Date) => eventsOn(day).filter(e => !e.isAllDay)
+  // Events spanning a whole day (multi-day timed blocks) render in the all-day strip
+  // instead of becoming a full-height wall that overlaps everything beneath it.
+  const coversWholeDay = (e: Occurrence, day: Date) => {
+    const ds = startOfDay(day).getTime()
+    const de = addDays(new Date(ds), 1).getTime()
+    return new Date(e.start).getTime() <= ds && new Date(e.end).getTime() >= de
+  }
+  const allDayFor = (day: Date) => eventsOn(day).filter(e => e.isAllDay || coversWholeDay(e, day))
+  const timedFor = (day: Date) => eventsOn(day).filter(e => !e.isAllDay && !coversWholeDay(e, day))
 
   function layoutTimed(day: Date) {
     const dayStartTs = startOfDay(day).getTime()
@@ -260,12 +351,12 @@ export default function CalendarPage() {
   const eventChip = (ev: Occurrence) => (
     <button
       key={`${ev.eventId}-${ev.start}`}
-      className={`cal-event${ev.source === 'Task' ? ' task' : ''}`}
+      className={`cal-event${ev.source !== 'Manual' ? ` ${ev.source.toLowerCase()}` : ''}`}
       draggable={ev.source === 'Manual' && !ev.isRecurring}
       onDragStart={e => onDragStart(e, ev)}
-      title={`${ev.title}${ev.source === 'Task' ? ' (task) — reschedule from the task' : ''}`}
-      onClick={() => setSelected(ev)}>
-      {ev.source === 'Task' ? '✓ ' : ''}{ev.title}
+      title={`${ev.title}${ev.source !== 'Manual' ? ` (${SOURCE_LABEL[ev.source]}) — reschedule in its module` : ''}`}
+      onClick={e => { e.stopPropagation(); setSelectedDay(startOfDay(new Date(ev.start))); setSelected(ev) }}>
+      {SOURCE_ICON[ev.source] ?? ''}{ev.isAllDay ? '' : `${new Date(ev.start).toTimeString().slice(0, 5)} `}{ev.title}
     </button>
   )
 
@@ -274,7 +365,7 @@ export default function CalendarPage() {
       <div className="page-head">
         <div>
           <h1>Calendar</h1>
-          <div className="sub">Drag an event to reschedule it. Tasks sync in automatically.</div>
+          <div className="sub">Drag a manual event to reschedule it. Tasks, study reviews and workouts sync in automatically.</div>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <div className="seg" role="tablist" aria-label="View">
@@ -287,6 +378,14 @@ export default function CalendarPage() {
           <strong style={{ minWidth: 190, textAlign: 'center' }}>{heading}</strong>
           <button className="btn btn-ghost" onClick={() => nav(1)} aria-label="Next">→</button>
           <button className="btn btn-ghost" onClick={() => setCursor(startOfDay(new Date()))}>Today</button>
+          <button className="btn btn-primary" onClick={() => {
+            const d = startOfDay(cursor)
+            setSelected(null)
+            setEditingId(null)
+            setSelectedDay(d)
+            setDate(prev => prev || dateKey(d))
+            requestAnimationFrame(() => titleRef.current?.focus())
+          }}>+ Add event</button>
         </div>
       </div>
 
@@ -298,9 +397,9 @@ export default function CalendarPage() {
       )}
       {error && <div className="error-banner">{error}</div>}
 
-      <div className="cal-layout">
+      <div className={`cal-layout${panelOpen ? ' has-panel' : ''}`}>
         {view === 'month' ? (
-          <div className="card" style={{ overflow: 'hidden' }}>
+          <div className="card cal-month-card">
             <div className="cal-grid">
               {WEEKDAYS.map(d => <div key={d} className="cal-dow">{d}</div>)}
               {range.cells.map(day => {
@@ -308,26 +407,48 @@ export default function CalendarPage() {
                 const isToday = day.toDateString() === today.toDateString()
                 const dayEvents = eventsOn(day)
                 return (
-                  <div key={day.toISOString()} {...dropProps(day)}
-                    className={`cal-cell${inMonth ? '' : ' other'}${isToday ? ' today' : ''}`}>
+                  <div key={day.toISOString()} {...dropProps(day)} title="Click to add an event on this day"
+                    onClick={() => selectDay(day)}
+                    className={`cal-cell${inMonth ? '' : ' other'}${isToday ? ' today' : ''}${date === dateKey(day) ? ' picked' : ''}`}>
                     <div className="cal-daynum">{day.getDate()}</div>
                     {dayEvents.slice(0, 3).map(ev => eventChip(ev))}
-                    {dayEvents.length > 3 && <div className="muted" style={{ fontSize: 11 }}>+{dayEvents.length - 3} more</div>}
+                    {dayEvents.length > 3 && (
+                      <button className="cal-more"
+                        onClick={e => { e.stopPropagation(); setCursor(day); setView('day'); selectDay(day) }}>
+                        +{dayEvents.length - 3} more
+                      </button>
+                    )}
                   </div>
                 )
               })}
             </div>
           </div>
         ) : (
-          <div className="card cal-scroll" style={{ padding: 0 }}>
+          <div className="card cal-scroll" style={{ padding: 0 }} ref={scrollRef}>
             <div className="cal-week" style={{ gridTemplateColumns: `48px repeat(${range.cells.length}, minmax(0, 1fr))` }}>
+              {/* Weekday header: click a day to open it (week) / pre-fill the form */}
+              <div className="cal-week-head-corner" />
+              {range.cells.map(day => (
+                <button key={`hd-${day.toISOString()}`}
+                  className={`cal-day-head${day.toDateString() === today.toDateString() ? ' today' : ''}${date === dateKey(day) ? ' picked' : ''}`}
+                  title={view === 'week' ? 'Open this day' : 'Add an event on this day'}
+                  onClick={() => {
+                    if (view === 'week') { setCursor(day); setView('day') }
+                    selectDay(day)
+                  }}>
+                  <span className="dow">{WEEKDAYS[(day.getDay() + 6) % 7]}</span>
+                  <span className="dnum">{day.getDate()}</span>
+                </button>
+              ))}
+
               {/* All-day strip */}
               <div className="cal-hour-label" style={{ borderTop: 0, fontSize: 10, paddingTop: 6 }}>all-day</div>
               {range.cells.map(day => (
-                <div key={`ad-${day.toISOString()}`} className="cal-allday" {...dropProps(day)}>
+                <div key={`ad-${day.toISOString()}`} className="cal-allday" {...dropProps(day)} onClick={() => selectDay(day)}>
                   {allDayFor(day).map(ev => (
-                    <button key={ev.eventId} title={ev.title} onClick={() => setSelected(ev)}>
-                      {ev.source === 'Task' ? '✓ ' : ''}{ev.title.slice(0, 24)}{ev.title.length > 24 ? '…' : ''}
+                    <button key={ev.eventId} className="cal-allday-ev" title={ev.title}
+                      onClick={e => { e.stopPropagation(); setSelectedDay(startOfDay(new Date(ev.start))); setSelected(ev) }}>
+                      {SOURCE_ICON[ev.source] ?? ''}{ev.title.slice(0, 24)}{ev.title.length > 24 ? '…' : ''}
                     </button>
                   ))}
                 </div>
@@ -342,20 +463,21 @@ export default function CalendarPage() {
                 return (
                   <div key={day.toISOString()} className="cal-col">
                     {HOURS.map(h => (
-                      <div key={h} className="cal-hour-cell" {...dropProps(day, h)} />
+                      <div key={h} className="cal-hour-cell" title="Click to add an event at this time"
+                        {...dropProps(day, h)} onClick={() => selectDay(day, h)} />
                     ))}
                     {positioned.map(({ ev, top, height, left, width }) => (
                       <button
                         key={`${ev.eventId}-${ev.start}`}
-                        className={`cal-ev ${ev.source === 'Task' ? 'task' : 'manual'}`}
+                        className={`cal-ev ${ev.source === 'Task' ? 'task' : ev.source === 'Workout' ? 'workout' : ev.source === 'Study' ? 'study' : 'manual'}`}
                         style={{ top, height, left: `${left}%`, width: `calc(${width}% - 4px)` }}
                         draggable={ev.source === 'Manual' && !ev.isRecurring}
                         onDragStart={e => onDragStart(e, ev)}
                         title={`${ev.title} · ${new Date(ev.start).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`}
-                        onClick={() => setSelected(ev)}
+                        onClick={e => { e.stopPropagation(); setSelectedDay(startOfDay(new Date(ev.start))); setSelected(ev) }}
                       >
-                        <span className="t">{ev.source === 'Task' ? '✓ ' : ''}{ev.title}</span>
-                        {new Date(ev.start).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+                        <span className="t">{SOURCE_ICON[ev.source] ?? ''}{ev.title}</span>
+                        {width >= 30 && new Date(ev.start).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
                       </button>
                     ))}
                     <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
@@ -370,6 +492,7 @@ export default function CalendarPage() {
           </div>
         )}
 
+        {panelOpen && (
         <div className="card side-panel">
           {selected ? (
             <>
@@ -379,22 +502,52 @@ export default function CalendarPage() {
                 {' → '}
                 {new Date(selected.end).toLocaleTimeString(undefined, { timeStyle: 'short' })}
               </p>
-              {selected.source === 'Task' && (
-                <p style={{ fontSize: 13 }}>Mirrored from a task{selected.taskStatus ? ` (${selected.taskStatus})` : ''}. Reschedule the task to move it.</p>
+              {selected.source !== 'Manual' && (
+                <p style={{ fontSize: 13 }}>Mirrored from {SOURCE_LABEL[selected.source] ?? selected.source}{selected.taskStatus ? ` (${selected.taskStatus})` : ''}. Reschedule it in its own module to move it.</p>
               )}
               {selected.isRecurring && <p style={{ fontSize: 13 }}>Repeating event</p>}
               <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
+                {selected.source === 'Manual' && !selected.isRecurring && (
+                  <button className="btn btn-primary btn-sm" onClick={() => startEdit(selected)}>Edit</button>
+                )}
                 {selected.source === 'Manual' && (
                   <button className="btn btn-danger btn-sm" onClick={() => deleteEvent(selected.eventId)}>Delete</button>
                 )}
-                <button className="btn btn-ghost btn-sm" onClick={() => setSelected(null)}>Close</button>
+                <button className="btn btn-ghost btn-sm" onClick={() => setSelected(null)}>{selectedDay ? '← Day list' : 'Close'}</button>
               </div>
             </>
           ) : (
             <>
-              <h3>New event</h3>
+              {selectedDay && !editingId && (
+                <>
+                  <h3 style={{ marginBottom: 0 }}>
+                    {selectedDay.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}
+                  </h3>
+                  {eventsOn(selectedDay).length === 0 ? (
+                    <div className="panel-empty">Nothing scheduled this day.<br />Add an event below.</div>
+                  ) : (
+                    <div className="day-agenda">
+                      {[...eventsOn(selectedDay)]
+                        .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())
+                        .map(ev => (
+                          <button key={`${ev.eventId}-${ev.start}`} className="day-ev"
+                            onClick={() => setSelected(ev)}>
+                            <time>{ev.isAllDay ? 'All-day' : new Date(ev.start).toTimeString().slice(0, 5)}</time>
+                            <span>{SOURCE_ICON[ev.source] ?? ''}{ev.title}</span>
+                            <span className="src">{SOURCE_LABEL[ev.source] ?? ev.source}</span>
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h3 style={{ margin: 0 }}>{editingId ? 'Edit event' : selectedDay ? 'Add event' : 'New event'}</h3>
+                <button className="icon-btn" title="Close panel" aria-label="Close panel"
+                  onClick={() => { setSelectedDay(null); setSelected(null); cancelEdit() }}>✕</button>
+              </div>
               <form onSubmit={addEvent} style={{ display: 'grid', gap: 10 }}>
-                <input className="input" placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} required autoFocus={false} />
+                <input ref={titleRef} className="input" placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} required autoFocus={false} />
                 <input className="input" type="date" value={date} onChange={e => setDate(e.target.value)} required aria-label="Date" />
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input className="input" type="time" value={startTime} onChange={e => setStartTime(e.target.value)} aria-label="Start" />
@@ -408,7 +561,10 @@ export default function CalendarPage() {
                       onClick={() => setColor(c)} />
                   ))}
                 </div>
-                <button className="btn btn-primary" type="submit">Add event</button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button className="btn btn-primary" type="submit" style={{ flex: 1 }}>{editingId ? 'Save changes' : 'Add event'}</button>
+                  {editingId && <button type="button" className="btn btn-ghost" onClick={cancelEdit}>Cancel edit</button>}
+                </div>
               </form>
 
               {view === 'day' && (
@@ -434,6 +590,7 @@ export default function CalendarPage() {
             </>
           )}
         </div>
+        )}
       </div>
       {toast && <div className="toast">{toast}</div>}
     </>

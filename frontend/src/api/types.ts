@@ -40,6 +40,8 @@ export interface Task {
   recurrenceInterval: number
   recurrenceEndDate: string | null
   recurrenceSeriesId: string | null
+  routineTemplateId: string | null
+  routineDate: string | null
   tags: string[]
   subTasks: SubTask[]
   isOverdue: boolean
@@ -68,7 +70,7 @@ export interface TaskStats {
   completedThisWeek: number
 }
 
-export type EventSource = 'Manual' | 'Task'
+export type EventSource = 'Manual' | 'Task' | 'Study' | 'Workout'
 export type EventColor = 'Default' | 'Red' | 'Orange' | 'Yellow' | 'Green' | 'Blue' | 'Purple'
 
 export interface Occurrence {
@@ -81,6 +83,8 @@ export interface Occurrence {
   color: EventColor
   isRecurring: boolean
   source: EventSource
+  sourceKind: string
+  sourceId: string | null
   taskId: string | null
   taskStatus: string | null
   taskPriority: string | null
@@ -112,6 +116,8 @@ export interface EventDto {
   recurrenceInterval: number
   recurrenceEndDate: string | null
   source: EventSource
+  sourceKind: string
+  sourceId: string | null
   taskId: string | null
   taskStatus: string | null
   taskPriority: string | null
@@ -206,4 +212,145 @@ export interface PomodoroStats {
   totalFocusMinutes: number
   last7Days: DailyFocus[]
   topTasks: TaskFocus[]
+}
+
+// ---------- Routines (TaskService) ----------
+
+export interface Routine {
+  id: string
+  title: string
+  description: string | null
+  weekdays: number // bitmask: bit0=Mon .. bit6=Sun
+  timeOfDayMinutes: number | null
+  estimatedMinutes: number
+  priority: TaskPriority
+  reminderMinutesBefore: number | null
+  tags: string[]
+  checklist: string[]
+  isActive: boolean
+  startDate: string
+  endDate: string | null
+  timeZoneId: string
+  currentStreakDays: number
+  completedLast7: number
+  scheduledLast7: number
+  completionPercent30: number
+  todaysTaskId: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+// ---------- Study (StudyService) ----------
+
+export interface Subject {
+  id: string
+  name: string
+  color: string | null
+  description: string | null
+  isArchived: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ReviewCard {
+  id: string
+  subjectId: string | null
+  title: string
+  details: string | null
+  nextDueAt: string
+  intervalDays: number
+  easeFactor: number
+  repetitions: number
+  lapses: number
+  reviewsDone: number
+  taskId: string | null
+  isDue: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface StudySession {
+  id: string
+  subjectId: string | null
+  topic: string
+  startedAt: string
+  minutes: number
+  pomodoroSessionId: string | null
+  note: string | null
+  createdAt: string
+}
+
+export interface StudyStats {
+  subjects: number
+  totalCards: number
+  dueNow: number
+  dueToday: number
+  reviewsDone: number
+  sessionsLogged: number
+  minutesLogged: number
+  minutesLast7Days: number
+}
+
+// ---------- Workout (WorkoutService) ----------
+
+export interface Exercise {
+  id: string
+  name: string
+  muscleGroup: string | null
+  notes: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface TemplateItem {
+  exerciseName: string
+  targetSets: number
+  targetReps: number
+  order: number
+}
+
+export interface WorkoutTemplate {
+  id: string
+  name: string
+  description: string | null
+  items: TemplateItem[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SetLog {
+  setNumber: number
+  reps: number
+  weightKg: number | null
+}
+
+export interface SessionExercise {
+  exerciseName: string
+  order: number
+  sets: SetLog[]
+}
+
+export type WorkoutStatus = 'Planned' | 'Completed' | 'Skipped'
+
+export interface WorkoutSession {
+  id: string
+  templateId: string | null
+  title: string
+  scheduledAt: string
+  durationMinutes: number
+  status: WorkoutStatus
+  notes: string | null
+  exercises: SessionExercise[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface WorkoutStats {
+  totalSessions: number
+  completedSessions: number
+  plannedSessions: number
+  completedThisWeek: number
+  minutesCompleted: number
+  currentStreakWeeks: number
+  exerciseLibrary: number
 }

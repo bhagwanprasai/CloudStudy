@@ -14,7 +14,7 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const from = (location.state as { from?: { pathname: string } } | null)?.from?.pathname ?? '/tasks'
+  const from = (location.state as { from?: { pathname: string } } | null)?.from?.pathname ?? '/'
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()

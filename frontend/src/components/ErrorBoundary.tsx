@@ -28,8 +28,8 @@ export default class ErrorBoundary extends Component<Props, State> {
             <div style={{ fontSize: 40, marginBottom: 8 }}>😵</div>
             <h2 style={{ margin: '0 0 8px' }}>Something went wrong</h2>
             <p className="muted" style={{ fontSize: 14 }}>{this.state.error.message}</p>
-            <button className="btn btn-primary" style={{ marginTop: 16 }} onClick={() => window.location.assign('/tasks')}>
-              Back to tasks
+            <button className="btn btn-primary" style={{ marginTop: 16 }} onClick={() => window.location.assign('/')}>
+              Back to home
             </button>
           </div>
         </div>

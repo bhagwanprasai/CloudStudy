@@ -1,19 +1,31 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { getTheme, toggleTheme, type Theme } from '../theme'
-
-const NAV = [
-  { to: '/tasks', label: 'Tasks', icon: '✓' },
-  { to: '/calendar', label: 'Calendar', icon: '▦' },
-  { to: '/notes', label: 'Notes', icon: '✎' },
-  { to: '/pomodoro', label: 'Pomodoro', icon: '◔' },
-]
+import { MODULES } from '../modules/registry'
 
 export default function Layout() {
-  const { user, logout } = useAuth()
+  const { user, logout, singleUser } = useAuth()
   const navigate = useNavigate()
   const [theme, setThemeState] = useState<Theme>(() => getTheme())
+  // Optional modules (compose profiles) hide their nav entry when their service
+  // isn't Healthy. The gateway's aggregated /health lists every cluster's status;
+  // until it answers we show everything (core-first fallback).
+  const [healthy, setHealthy] = useState<Set<string> | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    fetch('/health')
+      .then(r => (r.ok ? r.json() : null))
+      .then((data: { services?: Record<string, string> } | null) => {
+        if (cancelled || !data?.services) return
+        setHealthy(new Set(Object.entries(data.services)
+          .filter(([, status]) => status === 'Healthy')
+          .map(([id]) => id)))
+      })
+      .catch(() => { /* keep all entries visible */ })
+    return () => { cancelled = true }
+  }, [])
+  const nav = MODULES.filter(m => !m.service || healthy === null || healthy.has(m.service))
   const initial = (user?.displayName || user?.email || '?').trim().charAt(0).toUpperCase()
 
   return (
@@ -27,8 +39,8 @@ export default function Layout() {
           </div>
         </div>
 
-        {NAV.map(item => (
-          <NavLink key={item.to} to={item.to} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
+        {nav.map(item => (
+          <NavLink key={item.path} to={item.path} end={item.path === '/'} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
             <span className="nav-icon">{item.icon}</span>
             {item.label}
           </NavLink>
@@ -38,7 +50,7 @@ export default function Layout() {
           <div className="user-chip">
             <div className="avatar">{initial}</div>
             <div style={{ minWidth: 0 }}>
-              <div style={{ color: '#fff', fontSize: 13, fontWeight: 600 }}>{user?.displayName || 'Account'}</div>
+              <div className="user-name">{user?.displayName || 'Account'}</div>
               <small>{user?.email}</small>
             </div>
           </div>
@@ -47,15 +59,17 @@ export default function Layout() {
             <span aria-hidden="true">{theme === 'dark' ? '☀️' : '🌙'}</span>
             {theme === 'dark' ? 'Light mode' : 'Dark mode'}
           </button>
-          <button
-            className="ghost-btn"
-            onClick={() => {
-              logout()
-              navigate('/login')
-            }}
-          >
-            Sign out
-          </button>
+          {!singleUser && (
+            <button
+              className="ghost-btn"
+              onClick={() => {
+                logout()
+                navigate('/login')
+              }}
+            >
+              Sign out
+            </button>
+          )}
         </div>
       </aside>
 

@@ -192,8 +192,8 @@ export default function NotesPage() {
             <div className="empty">Select a note, or create a new one.</div>
           ) : (
             <>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-                <input className="input" style={{ fontWeight: 700, fontSize: 16 }} value={draft.title}
+              <div className="note-editor-head">
+                <input className="input title-input" value={draft.title}
                   onChange={e => setDraft(d => ({ ...d, title: e.target.value }))} placeholder="Title" />
                 <div className="seg" role="tablist" aria-label="Editor mode">
                   <button role="tab" aria-selected={!preview} className={!preview ? 'active' : ''} onClick={() => setPreview(false)}>Write</button>

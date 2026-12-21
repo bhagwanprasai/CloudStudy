@@ -4,10 +4,7 @@ import { useAuth } from './auth/AuthContext'
 import Layout from './components/Layout'
 import ErrorBoundary from './components/ErrorBoundary'
 import LoginPage from './pages/LoginPage'
-import TasksPage from './pages/TasksPage'
-import CalendarPage from './pages/CalendarPage'
-import NotesPage from './pages/NotesPage'
-import PomodoroPage from './pages/PomodoroPage'
+import { MODULES } from './modules/registry'
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
@@ -25,7 +22,7 @@ export default function App() {
     <Routes>
       <Route
         path="/login"
-        element={!loading && user ? <Navigate to="/tasks" replace /> : <LoginPage />}
+        element={!loading && user ? <Navigate to="/" replace /> : <LoginPage />}
       />
       <Route
         element={
@@ -34,12 +31,11 @@ export default function App() {
           </RequireAuth>
         }
       >
-        <Route path="/tasks" element={<TasksPage />} />
-        <Route path="/calendar" element={<CalendarPage />} />
-        <Route path="/notes" element={<NotesPage />} />
-        <Route path="/pomodoro" element={<PomodoroPage />} />
+        {MODULES.map(m => (
+          <Route key={m.id} path={m.path} element={m.element} />
+        ))}
       </Route>
-        <Route path="*" element={<Navigate to="/tasks" replace />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </ErrorBoundary>
   )
