@@ -4,9 +4,11 @@ import type {
   PomodoroStats, StudyAnalytics, TaskAnalytics, WorkoutAnalytics,
 } from '../api/types'
 import { computeScore } from '../lib/score'
+import { computeBadges, computeLevel, computeScoreHistory } from '../lib/gamification'
 import Bars from '../components/charts/Bars'
 import Donut from '../components/charts/Donut'
 import Ring from '../components/charts/Ring'
+import Sparkline from '../components/charts/Sparkline'
 
 const safe = <T,>(p: Promise<T>): Promise<T | null> => p.catch(() => null)
 
@@ -52,6 +54,10 @@ export default function InsightsPage() {
   }, [])
 
   const score = computeScore(tasks, pomo)
+  const level = computeLevel(tasks, pomo, study, workout)
+  const history = computeScoreHistory(tasks, pomo)
+  const badges = computeBadges(tasks, pomo, study, workout, level)
+  const earnedBadges = badges.filter(b => b.earned).length
   const breakdown = [
     { label: 'Completion', rate: score.completionRate },
     { label: 'On-time', rate: score.onTimeRate },
@@ -115,7 +121,55 @@ export default function InsightsPage() {
                     </div>
                   ))}
                 </div>
+                {history.length > 1 && (
+                  <div style={{ marginTop: 10 }}>
+                    <div className="group-label">Score trend (estimated from daily activity)</div>
+                    <Sparkline data={history.map(h => h.score)} height={52} />
+                    <div className="task-meta" style={{ marginTop: 2 }}>
+                      <span>{shortDate(history[0].date)}</span>
+                      <span style={{ marginLeft: 'auto' }}>{shortDate(history[history.length - 1].date)}</span>
+                    </div>
+                  </div>
+                )}
               </div>
+            </div>
+          </section>
+
+          {/* ── Level & badges ── */}
+          <section className="card" style={{ padding: 16 }}>
+            <div className="section-head">
+              <h3>🏅 Level &amp; badges</h3>
+              <span className="muted" style={{ fontSize: 13 }}>{earnedBadges}/{badges.length} badges earned</span>
+            </div>
+            <div style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Ring value={level.progress} size={104} thickness={10}>
+                <span style={{ fontSize: 30, fontWeight: 800, lineHeight: 1 }}>{level.level}</span>
+                <span className="muted" style={{ fontSize: 11, marginTop: 2 }}>LEVEL</span>
+              </Ring>
+              <div style={{ flex: 1, minWidth: 220 }}>
+                <div className="big-stat" style={{ fontSize: 24 }}>{level.title} <span style={{ fontSize: 14, color: 'var(--text-dim)' }}>· Lv {level.level}</span></div>
+                <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>{level.xp} XP total · {level.xpIntoLevel}/{level.xpForNext} XP to the next level</div>
+                <div className="goal-bar" aria-label={`Level progress ${Math.round(level.progress * 100)}%`}>
+                  <div style={{ width: `${Math.round(level.progress * 100)}%` }} />
+                </div>
+                <div className="muted" style={{ fontSize: 12 }}>
+                  XP comes from completed and on-time tasks, focus minutes, study minutes and workouts.
+                </div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14 }}>
+              {badges.map(badge => (
+                <span key={badge.id} className="chip" title={`${badge.description} (${badge.progress})`}
+                  style={{
+                    background: badge.earned ? 'var(--accent-soft)' : 'var(--surface-2)',
+                    color: badge.earned ? 'var(--accent)' : 'var(--text-dim)',
+                    opacity: badge.earned ? 1 : 0.6,
+                    padding: '5px 12px', fontSize: 12,
+                  }}>
+                  <span aria-hidden="true">{badge.icon}</span> {badge.label}
+                  {!badge.earned && <span style={{ fontWeight: 400 }}>· {badge.progress}</span>}
+                </span>
+              ))}
             </div>
           </section>
 
