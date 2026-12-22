@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type DragEvent } from 'react'
 import { api, ApiError, getAccessToken } from '../api/client'
-import type { Occurrence, EventColor, EventDto, TimeSlot, Conflict } from '../api/types'
+import type { Occurrence, EventColor, EventDto, TimeSlot, Conflict, CalendarConnection } from '../api/types'
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const COLORS: EventColor[] = ['Blue', 'Red', 'Orange', 'Yellow', 'Green', 'Purple']
@@ -31,8 +31,9 @@ interface DragPayload { id: string; source: Occurrence['source']; recurring: boo
 
 const pad2 = (n: number) => String(n).padStart(2, '0')
 
-const SOURCE_ICON: Record<string, string> = { Task: '✓ ', Study: '🎓 ', Workout: '🏋 ' }
-const SOURCE_LABEL: Record<string, string> = { Task: 'task', Study: 'study review', Workout: 'workout', Manual: 'event' }
+const SOURCE_ICON: Record<string, string> = { Task: '✓ ', Study: '🎓 ', Workout: '🏋 ', External: '📅 ' }
+const SOURCE_LABEL: Record<string, string> = { Task: 'task', Study: 'study review', Workout: 'workout', Manual: 'event', External: 'external calendar' }
+const sourceLabel = (ev: Occurrence) => ev.source === 'External' ? (ev.externalProvider ?? 'external') : (SOURCE_LABEL[ev.source] ?? ev.source)
 
 export default function CalendarPage() {
   const [view, setView] = useState<View>('month')
@@ -53,6 +54,12 @@ export default function CalendarPage() {
   const [color, setColor] = useState<EventColor>('Blue')
   const [allDay, setAllDay] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [connectionsOpen, setConnectionsOpen] = useState(false)
+  const [connections, setConnections] = useState<CalendarConnection[]>([])
+  const [feedUrl, setFeedUrl] = useState('')
+  const [caldavUrl, setCaldavUrl] = useState('')
+  const [caldavUser, setCaldavUser] = useState('')
+  const [caldavPass, setCaldavPass] = useState('')
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null)
   const [draftTitle, setDraftTitle] = useState('')
   const inlineCancelRef = useRef(false)
@@ -124,7 +131,7 @@ export default function CalendarPage() {
   }, [events])
 
   // Clicking a day/hour pre-fills the event form (date, and time for hour cells).
-  const panelOpen = selectedDay !== null || selected !== null || editingId !== null
+  const panelOpen = selectedDay !== null || selected !== null || editingId !== null || connectionsOpen
 
   function selectDay(day: Date, hour?: number) {
     setSelected(null)
@@ -332,6 +339,97 @@ export default function CalendarPage() {
     reschedule(data, target)
   }
 
+  const loadConnections = useCallback(async () => {
+    try { setConnections(await api<CalendarConnection[]>('/api/calendar/connections')) } catch { /* panel shows error on action */ }
+  }, [])
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const connected = params.get('connected')
+    const connectError = params.get('connect_error')
+    if (connected) { setToast(`Connected to ${connected} — syncing your events`); setConnectionsOpen(true); loadConnections(); load() }
+    if (connectError) setError('The calendar connection was cancelled or failed — try again from Connections.')
+    if (connected || connectError) window.history.replaceState({}, '', window.location.pathname)
+  }, [loadConnections, load])
+
+  async function connectOAuth(provider: string) {
+    try {
+      const res = await api<{ url: string }>(`/api/calendar/connections/${provider}/start`, { method: 'POST' })
+      window.location.href = res.url
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : `Could not start ${provider} connection`)
+    }
+  }
+
+  async function disconnectProvider(provider: string) {
+    if (!window.confirm(`Disconnect ${provider}? Its synced events will be removed from this calendar.`)) return
+    try {
+      await api(`/api/calendar/connections/${provider}`, { method: 'DELETE' })
+      setToast(`${provider} disconnected`)
+      await Promise.all([loadConnections(), load()])
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not disconnect')
+    }
+  }
+
+  async function syncProvider(provider: string) {
+    try {
+      await api(`/api/calendar/connections/${provider}/sync`, { method: 'POST' })
+      setToast(`${provider} synced`)
+      await Promise.all([loadConnections(), load()])
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : `${provider} sync failed`)
+    }
+  }
+
+  async function connectCalDav(e: FormEvent) {
+    e.preventDefault()
+    try {
+      await api('/api/calendar/connections/caldav', {
+        method: 'POST',
+        body: JSON.stringify({ serverUrl: caldavUrl.trim(), username: caldavUser.trim(), password: caldavPass }),
+      })
+      setCaldavPass('')
+      setToast('CalDAV connected and synced')
+      await Promise.all([loadConnections(), load()])
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'CalDAV connection failed')
+    }
+  }
+
+  async function createFeed() {
+    try {
+      const res = await api<{ token: string; url: string }>('/api/calendar/feed-token', { method: 'POST' })
+      setFeedUrl(res.url)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not create feed URL')
+    }
+  }
+
+  async function revokeFeed() {
+    try {
+      await api('/api/calendar/feed-token', { method: 'DELETE' })
+      setFeedUrl('')
+      setToast('Feed URL revoked')
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not revoke feed URL')
+    }
+  }
+
+  async function importIcsFile(file: File) {
+    try {
+      const ics = await file.text()
+      const res = await api<{ imported: number; skipped: number }>('/api/calendar/import', {
+        method: 'POST',
+        body: JSON.stringify({ ics }),
+      })
+      setToast(`Imported ${res.imported} event${res.imported === 1 ? '' : 's'}${res.skipped ? `, skipped ${res.skipped} duplicate${res.skipped === 1 ? '' : 's'}` : ''}`)
+      await load()
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'ICS import failed')
+    }
+  }
+
   async function exportIcs() {
     try {
       const res = await fetch('/api/calendar/export.ics?days=60', {
@@ -440,7 +538,7 @@ export default function CalendarPage() {
       className={`cal-event${ev.source !== 'Manual' ? ` ${ev.source.toLowerCase()}` : ''}`}
       draggable={ev.source === 'Manual' && !ev.isRecurring}
       onDragStart={e => onDragStart(e, ev)}
-      title={`${ev.title}${ev.source !== 'Manual' ? ` (${SOURCE_LABEL[ev.source]}) — reschedule in its module` : ''}`}
+      title={`${ev.title}${ev.source !== 'Manual' ? ` (${sourceLabel(ev)}) — reschedule in its module` : ''}`}
       onClick={e => { e.stopPropagation(); setSelectedDay(startOfDay(new Date(ev.start))); setSelected(ev) }}>
       {SOURCE_ICON[ev.source] ?? ''}{ev.isAllDay ? '' : `${new Date(ev.start).toTimeString().slice(0, 5)} `}{ev.title}
     </button>
@@ -466,6 +564,8 @@ export default function CalendarPage() {
           <button className="btn btn-ghost" onClick={() => setCursor(startOfDay(new Date()))}>Today</button>
           <button className="btn btn-ghost" title="Download the next 60 days as an .ics file for any calendar app"
             onClick={exportIcs}>⬇ .ics</button>
+          <button className="btn btn-ghost" title="Connect Google, Microsoft or CalDAV calendars; manage the ICS feed"
+            onClick={() => { setConnectionsOpen(o => !o); loadConnections() }}>🔗 Connections</button>
           <button className="btn btn-primary" onClick={() => {
             const d = startOfDay(cursor)
             setSelected(null)
@@ -558,7 +658,7 @@ export default function CalendarPage() {
                     {positioned.map(({ ev, top, height, left, width }) => (
                       <button
                         key={`${ev.eventId}-${ev.start}`}
-                        className={`cal-ev ${ev.source === 'Task' ? 'task' : ev.source === 'Workout' ? 'workout' : ev.source === 'Study' ? 'study' : 'manual'}`}
+                        className={`cal-ev ${ev.source === 'Task' ? 'task' : ev.source === 'Workout' ? 'workout' : ev.source === 'Study' ? 'study' : ev.source === 'External' ? 'external' : 'manual'}`}
                         style={{ top, height, left: `${left}%`, width: `calc(${width}% - 4px)` }}
                         draggable={ev.source === 'Manual' && !ev.isRecurring}
                         onDragStart={e => onDragStart(e, ev)}
@@ -583,7 +683,82 @@ export default function CalendarPage() {
 
         {panelOpen && (
         <div className="card side-panel">
-          {selected ? (
+          {connectionsOpen ? (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h3 style={{ margin: 0 }}>🔗 Calendar connections</h3>
+                <button className="icon-btn" title="Close panel" aria-label="Close panel" onClick={() => setConnectionsOpen(false)}>✕</button>
+              </div>
+              <p className="muted" style={{ fontSize: 13 }}>
+                Two-way sync for manual events; events from Google/Microsoft/CalDAV appear read-only here. Set
+                <code> GOOGLE_CLIENT_ID/SECRET</code> or <code> MICROSOFT_CLIENT_ID/SECRET</code> in .env to enable OAuth providers.
+              </p>
+              <div style={{ display: 'grid', gap: 10 }}>
+                {connections.map(conn => (
+                  <div key={conn.provider} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 12 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <strong>{conn.provider === 'Google' ? '📅 Google Calendar' : conn.provider === 'Microsoft' ? '🟦 Microsoft Calendar' : '🗂 CalDAV'}</strong>
+                      <span className="chip" style={{ background: conn.connected ? 'rgba(16,185,129,.18)' : 'var(--surface-2)' }}>
+                        {conn.connected ? 'Connected' : conn.configured ? 'Not connected' : 'Not configured'}
+                      </span>
+                    </div>
+                    {conn.connected ? (
+                      <>
+                        <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
+                          {conn.accountEmail ?? conn.serverUrl}
+                          {conn.calendarName ? ` · ${conn.calendarName}` : ''}
+                          {conn.lastSyncedAt ? ` · synced ${new Date(conn.lastSyncedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}
+                        </div>
+                        {conn.lastSyncError && <div style={{ color: 'var(--danger)', fontSize: 12, marginTop: 4 }}>{conn.lastSyncError}</div>}
+                        <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                          <button className="btn btn-ghost btn-sm" onClick={() => syncProvider(conn.provider.toLowerCase())}>↻ Sync now</button>
+                          <button className="btn btn-danger btn-sm" onClick={() => disconnectProvider(conn.provider.toLowerCase())}>Disconnect</button>
+                        </div>
+                      </>
+                    ) : conn.provider === 'CalDAV' ? (
+                      <form onSubmit={connectCalDav} style={{ display: 'grid', gap: 6, marginTop: 8 }}>
+                        <input className="input" placeholder="Calendar URL (https://dav.example.com/calendars/user/default/)" value={caldavUrl}
+                          onChange={e => setCaldavUrl(e.target.value)} required aria-label="CalDAV calendar URL" />
+                        <input className="input" placeholder="Username" value={caldavUser} onChange={e => setCaldavUser(e.target.value)} required aria-label="CalDAV username" />
+                        <input className="input" type="password" placeholder="Password / app password" value={caldavPass}
+                          onChange={e => setCaldavPass(e.target.value)} required aria-label="CalDAV password" />
+                        <button className="btn btn-primary btn-sm" type="submit" disabled={!caldavUrl.trim() || !caldavUser.trim() || !caldavPass}>Connect CalDAV</button>
+                      </form>
+                    ) : (
+                      <div style={{ marginTop: 8, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <button className="btn btn-primary btn-sm" disabled={!conn.configured}
+                          onClick={() => connectOAuth(conn.provider.toLowerCase())}>Connect</button>
+                        {!conn.configured && <span className="muted" style={{ fontSize: 12 }}>Add {conn.provider.toUpperCase()}_CLIENT_ID/SECRET to .env</span>}
+                      </div>
+                    )}
+                  </div>
+                ))}
+                {connections.length === 0 && <div className="muted" style={{ fontSize: 13 }}>Loading connections…</div>}
+              </div>
+
+              <h3 style={{ marginTop: 18 }}>ICS subscription feed</h3>
+              <p className="muted" style={{ fontSize: 13 }}>
+                Subscribe any calendar app (Google, Apple, Thunderbird…) to this read-only feed of the next 90 days.
+                Treat the URL like a password.
+              </p>
+              {feedUrl ? (
+                <>
+                  <input className="input" readOnly value={feedUrl} onFocus={e => e.target.select()} aria-label="Feed URL" />
+                  <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                    <button className="btn btn-ghost btn-sm" onClick={() => { navigator.clipboard?.writeText(feedUrl).catch(() => {}); setToast('Feed URL copied') }}>Copy URL</button>
+                    <button className="btn btn-danger btn-sm" onClick={revokeFeed}>Revoke</button>
+                  </div>
+                </>
+              ) : (
+                <button className="btn btn-ghost btn-sm" onClick={createFeed}>Create / rotate feed URL</button>
+              )}
+
+              <h3 style={{ marginTop: 18 }}>Import .ics</h3>
+              <p className="muted" style={{ fontSize: 13 }}>Import events from any calendar export. Duplicates (same UID) are skipped.</p>
+              <input type="file" accept=".ics,text/calendar" aria-label="Import ICS file"
+                onChange={e => { const f = e.target.files?.[0]; if (f) importIcsFile(f); e.target.value = '' }} />
+            </>
+          ) : selected ? (
             <>
               <h3>{selected.title}</h3>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
@@ -599,7 +774,7 @@ export default function CalendarPage() {
                 <span>{SOURCE_LABEL[selected.source] ?? selected.source}{selected.taskStatus ? ` (${selected.taskStatus})` : ''}</span>
               </div>
               {selected.source !== 'Manual' && (
-                <p style={{ fontSize: 13 }}>Mirrored from {SOURCE_LABEL[selected.source] ?? selected.source}{selected.taskStatus ? ` (${selected.taskStatus})` : ''}. Reschedule it in its own module to move it.</p>
+                <p style={{ fontSize: 13 }}>Mirrored from {sourceLabel(selected)}{selected.taskStatus ? ` (${selected.taskStatus})` : ''}. Reschedule it in its own module to move it.</p>
               )}
               {selected.isRecurring && <p style={{ fontSize: 13 }}>Repeating event</p>}
               <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
@@ -644,7 +819,7 @@ export default function CalendarPage() {
                             ) : (
                               <span>{SOURCE_ICON[ev.source] ?? ''}{ev.title}</span>
                             )}
-                            <span className="src">{SOURCE_LABEL[ev.source] ?? ev.source}</span>
+                            <span className="src">{sourceLabel(ev)}</span>
                             {ev.source === 'Manual' && editingTitleId !== ev.eventId && (
                               <button type="button" className="icon-btn" title="Rename event" aria-label={`Rename ${ev.title}`}
                                 style={{ padding: '2px 4px', fontSize: 12, flex: 'none' }}

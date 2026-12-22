@@ -406,3 +406,7 @@ select option { color: var(--text); background: var(--surface); }
   .sidebar-foot { margin: 0 0 0 6px; border-top: 0; padding: 0; }
   .content { padding-bottom: 84px; }
 }
+
+.cal-ev.external { background: #7c3aed; }
+.cal-event.external { background: rgba(124,58,237,.16); color: #7c3aed; }
+:root[data-theme='dark'] .cal-event.external { color: #c4b5fd; }

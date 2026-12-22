@@ -116,7 +116,7 @@ compose-profile, and frontend-registry wiring.
 - **Database:** PostgreSQL 16 — a single instance with one database per service
 - **API docs:** OpenAPI + [Scalar](https://scalar.com), aggregated at the gateway (Development only)
 - **Containers:** one multi-stage `Dockerfile` for everything (`node` stage builds the SPA, `aspnet` runtime serves it — with `libgssapi-krb5` baked in so Npgsql startup logs stay clean), `docker-compose.yaml` for the whole stack
-- **CI-ready:** `scripts/smoke-test.sh` runs 59 end-to-end checks through the gateway (42 core + routines, single-user, and optional-module checks when those profiles are Healthy)
+- **CI-ready:** `scripts/smoke-test.sh` runs 63 end-to-end checks through the gateway (core + routines/modules/ICS when those profiles are Healthy)
 
 ---
 
@@ -166,7 +166,7 @@ The SPA is also built into the gateway image, so `http://localhost:5000` serves 
 ### Verify
 
 ```bash
-scripts/smoke-test.sh         # 59 end-to-end checks through the gateway (core + routines/modules when up), task → calendar sync included
+scripts/smoke-test.sh         # 63 end-to-end checks through the gateway (core + routines/modules when up), task → calendar sync included
 ```
 
 `services/ApiGateway/ApiGateway.http` has ready-made requests for Rider/VS Code. In Development, Scalar docs are at `http://localhost:5000/scalar`.
@@ -182,6 +182,7 @@ All settings have development defaults; nothing secret needs to be set for a loc
 | `POSTGRES_PASSWORD` + `*_DB_PASSWORD` | Postgres superuser and per-service database passwords |
 | `GATEWAY_PORT` | Host port the UI/API is published on (default 5000) |
 | `SINGLE_USER` | `true` (default): skip the login screen, seed and sign in as a local user. `false`: multi-user register/login |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` | OAuth app credentials for calendar connections (Calendar → 🔗 Connections). Redirect URI to register: `https://<your-host>/api/calendar/connections/<google|microsoft>/callback`. Leave empty to disable that provider; CalDAV needs no credentials |
 
 | Service | Container port | Host port (dev profile only) |
 |---|---|---|
@@ -284,7 +285,7 @@ productivity_cloud/
 │   ├── backup.sh               # pg_dumpall → ./backups/
 │   ├── run-all.sh              # run every service locally without Docker
 │   ├── new-module.sh          # scaffold a new optional module service
-│   └── smoke-test.sh           # end-to-end checks through the gateway (59 with modules up)
+│   └── smoke-test.sh           # end-to-end checks through the gateway (63 with modules up)
 ├── docs/ADDING_A_MODULE.md     # how to add your own module (checklist + conventions)
 ├── shared/BuildingBlocks/      # JWT, service defaults, task/calendar event contracts, generic outbox
 └── services/
@@ -328,14 +329,14 @@ productivity_cloud/
 24. ~~De-formed editors + shell~~ (Phase B) — grouped sidebar + mobile bottom nav, smart composer (`tomorrow 9am #work !high` → chips), inline title editing, Ctrl/Cmd+K command palette
 25. ~~Gamification surfaces~~ (Phase C) — level/XP curve, 8 badges with progress, estimated score-history sparkline on Insights
 26. ~~Interop & install~~ (Phase D/E-lite) — PWA manifest (installable), browser-notification task reminders, iCalendar export (`/api/calendar/export.ics`, ⬇ .ics in the calendar)
-27. Local-AI module (next — see below)
-28. Deploy to a real VPS / ECS (same images) — anything that runs Docker works
+27. ~~Calendar connections~~ — Google + Microsoft OAuth two-way sync (tokens encrypted at rest, periodic + manual sync, manual events push), CalDAV (any server, e.g. Radicale), public ICS subscription feed (`/feed/{token}.ics`), and .ics import with UID dedupe — see the Connections panel in Calendar
+28. Local-AI module (next — see below)
+29. Deploy to a real VPS / ECS (same images) — anything that runs Docker works
 
 ### Next up (things to do)
 
 - **Local-AI module (`--profile ai`)**: an `AiService` facade speaking the OpenAI-compatible chat API, so the endpoint is bring-your-own — bundled Ollama sidecar (tiny default model, e.g. `qwen2.5:3b`, pulled into a volume on first run) or any local/cloud endpoint via `AI_BASE_URL`/`AI_API_KEY` + per-task model env vars (`AI_MODEL_DEFAULT`, `AI_MODEL_STRUCTURED`, …). First features, all draft-and-confirm: note summarize + extract action items → tasks, Feynman gap-check after Pomodoro sessions, quiz/flashcard generation from notes; embeddings-based semantic grading later. AI-off must degrade gracefully (buttons disabled, nothing breaks).
 - **IntegrationsService** (`--profile integrations`): provider registry + per-user subscriptions, HMAC-signed outgoing webhooks with retry/delivery log, and notification channels (ntfy/Telegram/email/push) once a channel is chosen. Browser-notification reminders already ship on the Home page.
-- **Calendar sync**: CalDAV and Google/Microsoft OAuth (needs app credentials + an encrypted token vault); ICS export is already available.
 - **Import/export**: CSV/ICS task import, Anki flashcards, notes as Markdown zip.
 - **OIDC login** for multi-user deployments (Authelia/Authentik/Google) and Web Push for notifications when the app is closed.
 - **Flashcard decks in StudyService**: persisted decks/quiz history on top of today's review cards.

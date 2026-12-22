@@ -21,11 +21,13 @@ public class EventService
 
     private readonly CalendarDbContext _db;
     private readonly TimeProvider _time;
+    private readonly ExternalSyncService _externalSync;
 
-    public EventService(CalendarDbContext db, TimeProvider time)
+    public EventService(CalendarDbContext db, TimeProvider time, ExternalSyncService externalSync)
     {
         _db = db;
         _time = time;
+        _externalSync = externalSync;
     }
 
     private DateTimeOffset Now => _time.GetUtcNow();
@@ -159,6 +161,7 @@ public class EventService
 
         _db.Events.Add(ev);
         await _db.SaveChangesAsync();
+        await _externalSync.PushUpsertAsync(ev);
         return ToDto(ev);
     }
 
@@ -171,6 +174,7 @@ public class EventService
         Apply(ev, dto.Title, dto.Description, dto.Location, dto.Start, dto.End, dto.IsAllDay, dto.Color,
             dto.ReminderMinutesBefore, dto.Recurrence, dto.RecurrenceInterval, dto.RecurrenceEndDate);
         await _db.SaveChangesAsync();
+        await _externalSync.PushUpsertAsync(ev);
         return ToDto(ev);
     }
 
@@ -180,6 +184,7 @@ public class EventService
         if (ev is null) return false;
         if (ev.Source != EventSource.Manual) throw new TaskOwnedEventException();
 
+        await _externalSync.PushDeleteAsync(ev);
         _db.Events.Remove(ev);
         await _db.SaveChangesAsync();
         return true;
@@ -323,11 +328,11 @@ public class EventService
     private static OccurrenceDto ToOccurrence(CalendarEvent e, DateTimeOffset start, DateTimeOffset end) => new(
         e.Id, e.Title, e.Location, start, end, e.IsAllDay, e.Color,
         e.Recurrence != RecurrenceFrequency.None, e.Source, e.SourceKind ?? e.Source.ToString(), e.SourceId ?? e.TaskId,
-        e.TaskId, e.TaskStatus, e.TaskPriority);
+        e.TaskId, e.TaskStatus, e.TaskPriority, e.ExternalId, e.ExternalProvider);
 
     private static EventDto ToDto(CalendarEvent e) => new(
         e.Id, e.Title, e.Description, e.Location, e.Start, e.End, e.IsAllDay, e.Color, e.ReminderMinutesBefore,
         e.Recurrence, e.RecurrenceInterval, e.RecurrenceEndDate, e.Source, e.SourceKind ?? e.Source.ToString(),
         e.SourceId ?? e.TaskId, e.TaskId, e.TaskStatus, e.TaskPriority,
-        e.CreatedAt, e.UpdatedAt);
+        e.CreatedAt, e.UpdatedAt, e.ExternalId, e.ExternalProvider);
 }

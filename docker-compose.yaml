@@ -65,9 +65,20 @@ services:
   calendar-service:
     <<: *service
     build: { context: ., args: { SERVICE: CalendarService } }
+    extra_hosts: ["host.docker.internal:host-gateway"]
     environment:
       <<: *service-env
       ConnectionStrings__DefaultConnection: Host=db;Port=5432;Database=calendarservice_db;Username=calendarservice;Password=${CALENDAR_DB_PASSWORD:-devpassword}
+      Google__ClientId: ${GOOGLE_CLIENT_ID:-}
+      Google__ClientSecret: ${GOOGLE_CLIENT_SECRET:-}
+      Google__TokenUrl: ${GOOGLE_TOKEN_URL:-https://oauth2.googleapis.com/token}
+      Google__ApiBaseUrl: ${GOOGLE_API_BASE_URL:-https://www.googleapis.com/calendar/v3}
+      Google__AuthorizeUrl: ${GOOGLE_AUTHORIZE_URL:-https://accounts.google.com/o/oauth2/v2/auth}
+      Google__UserInfoUrl: ${GOOGLE_USERINFO_URL:-https://openidconnect.googleapis.com/v1/userinfo}
+      Microsoft__Authority: ${MICROSOFT_AUTHORITY:-https://login.microsoftonline.com/common/oauth2/v2.0}
+      Microsoft__ApiBaseUrl: ${MICROSOFT_API_BASE_URL:-https://graph.microsoft.com/v1.0}
+      Microsoft__ClientId: ${MICROSOFT_CLIENT_ID:-}
+      Microsoft__ClientSecret: ${MICROSOFT_CLIENT_SECRET:-}
     depends_on:
       db: { condition: service_healthy }
 

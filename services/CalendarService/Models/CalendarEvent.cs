@@ -36,6 +36,12 @@ public class CalendarEvent
     public DateTimeOffset? LastTaskEventAt { get; set; }
     public DateTimeOffset? LastSourceEventAt { get; set; }
 
+    // ---- External calendar sync (Source == External mirrors; Manual rows may carry
+    //      ExternalId after being pushed to a connected provider) ----
+    public string? ExternalId { get; set; }
+    public string? ExternalProvider { get; set; }
+    public string? ExternalCalendarId { get; set; }
+
     // Task entry hidden from the calendar (task deleted, archived, cancelled or unscheduled).
     // The row is kept so a late, out-of-order event can't bring it back.
     public bool IsHidden { get; set; }
@@ -49,7 +55,8 @@ public enum EventSource
     Manual,
     Task,
     Study,
-    Workout
+    Workout,
+    External
 }
 
 public enum EventColor

@@ -10,6 +10,8 @@ public class CalendarDbContext : DbContext
     }
 
     public DbSet<CalendarEvent> Events => Set<CalendarEvent>();
+    public DbSet<ExternalConnection> ExternalConnections => Set<ExternalConnection>();
+    public DbSet<FeedToken> FeedTokens => Set<FeedToken>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -32,6 +34,32 @@ public class CalendarDbContext : DbContext
             // One calendar entry per (module kind, source entity)
             b.HasIndex(e => new { e.SourceKind, e.SourceId }).IsUnique()
                 .HasFilter("\"SourceKind\" IS NOT NULL AND \"SourceId\" IS NOT NULL");
+            b.Property(e => e.ExternalId).HasMaxLength(300);
+            b.Property(e => e.ExternalProvider).HasMaxLength(30);
+            b.Property(e => e.ExternalCalendarId).HasMaxLength(300);
+            // One local row per remote event per provider
+            b.HasIndex(e => new { e.ExternalProvider, e.ExternalId }).IsUnique()
+                .HasFilter("\"ExternalProvider\" IS NOT NULL AND \"ExternalId\" IS NOT NULL");
+        });
+
+        modelBuilder.Entity<ExternalConnection>(b =>
+        {
+            b.Property(c => c.UserId).IsRequired();
+            b.Property(c => c.Provider).HasMaxLength(30).IsRequired();
+            b.Property(c => c.AccountEmail).HasMaxLength(254);
+            b.Property(c => c.CalendarId).HasMaxLength(300);
+            b.Property(c => c.CalendarName).HasMaxLength(200);
+            b.Property(c => c.ServerUrl).HasMaxLength(1000);
+            b.Property(c => c.Username).HasMaxLength(300);
+            b.HasIndex(c => new { c.UserId, c.Provider }).IsUnique();
+        });
+
+        modelBuilder.Entity<FeedToken>(b =>
+        {
+            b.Property(f => f.UserId).IsRequired();
+            b.Property(f => f.TokenHash).HasMaxLength(128).IsRequired();
+            b.HasIndex(f => f.UserId).IsUnique();
+            b.HasIndex(f => f.TokenHash).IsUnique();
         });
     }
 }

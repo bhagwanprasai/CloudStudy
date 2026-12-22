@@ -70,7 +70,7 @@ export interface TaskStats {
   completedThisWeek: number
 }
 
-export type EventSource = 'Manual' | 'Task' | 'Study' | 'Workout'
+export type EventSource = 'Manual' | 'Task' | 'Study' | 'Workout' | 'External'
 export type EventColor = 'Default' | 'Red' | 'Orange' | 'Yellow' | 'Green' | 'Blue' | 'Purple'
 
 export interface Occurrence {
@@ -88,6 +88,8 @@ export interface Occurrence {
   taskId: string | null
   taskStatus: string | null
   taskPriority: string | null
+  externalId: string | null
+  externalProvider: string | null
 }
 
 export interface CalendarEventInput {
@@ -121,6 +123,8 @@ export interface EventDto {
   taskId: string | null
   taskStatus: string | null
   taskPriority: string | null
+  externalId: string | null
+  externalProvider: string | null
   createdAt: string
   updatedAt: string
 }
@@ -405,4 +409,17 @@ export interface WorkoutDayMinutes {
 export interface WorkoutAnalytics {
   days: number
   daily: WorkoutDayMinutes[]
+}
+
+// ---------- External calendar connections ----------
+
+export interface CalendarConnection {
+  provider: string
+  configured: boolean
+  connected: boolean
+  accountEmail: string | null
+  calendarName: string | null
+  serverUrl: string | null
+  lastSyncedAt: string | null
+  lastSyncError: string | null
 }

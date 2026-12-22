@@ -50,7 +50,9 @@ public record EventDto(
     string? TaskStatus,
     string? TaskPriority,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    string? ExternalId,
+    string? ExternalProvider);
 
 /// <summary>One concrete occurrence in a range; recurring events produce one per repetition.</summary>
 public record OccurrenceDto(
@@ -67,7 +69,9 @@ public record OccurrenceDto(
     Guid? SourceId,
     Guid? TaskId,
     string? TaskStatus,
-    string? TaskPriority);
+    string? TaskPriority,
+    string? ExternalId,
+    string? ExternalProvider);
 
 public record AgendaDayDto(DateOnly Date, List<OccurrenceDto> Items);
 

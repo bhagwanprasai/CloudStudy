@@ -71,6 +71,17 @@ check "invalid range rejected" "400" "$(code "${H[@]}" "$G/api/calendar/events?f
 curl -s "${H[@]}" -X DELETE "$G/api/tasks/$TASK_ID" > /dev/null
 check "deleted task removed from calendar" "0" "$(wait_for '[.[]|select(.source=="Task")]|length' '0')"
 
+echo "== Calendar ICS feed + import"
+FEED_TOKEN=$(curl -s "${H[@]}" -X POST $G/api/calendar/feed-token | jq -r .token)
+check "ics feed serves without JWT" "200" "$(code "$G/feed/$FEED_TOKEN.ics")"
+curl -s "${H[@]}" -X DELETE $G/api/calendar/feed-token > /dev/null
+check "revoked feed token 404s" "404" "$(code "$G/feed/$FEED_TOKEN.ics")"
+ICS_BODY=$(printf 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:smoke-import-1@test\r\nDTSTART:%sT080000Z\r\nDTEND:%sT090000Z\r\nSUMMARY:Imported smoke event\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n' "${TOMORROW//-/}" "${TOMORROW//-/}")
+check "ics import" "1" "$(curl -s "${H[@]}" -X POST $G/api/calendar/import -d "{\"ics\":$(printf '%s' "$ICS_BODY" | jq -Rs .)}" | jq -r .imported)"
+check "ics import dedupes by UID" "1" "$(curl -s "${H[@]}" -X POST $G/api/calendar/import -d "{\"ics\":$(printf '%s' "$ICS_BODY" | jq -Rs .)}" | jq -r .skipped)"
+IMP_ID=$(curl -s "${H[@]}" "$G/api/calendar/events?$RANGE" | jq -r '[.[] | select(.title=="Imported smoke event")][0].eventId')
+curl -s "${H[@]}" -X DELETE "$G/api/calendar/events/$IMP_ID" > /dev/null
+
 echo "== Notes"
 NOTE=$(curl -s "${H[@]}" -X POST $G/api/notes -d '{"title":"Meeting notes","content":"Discussed the quarterly roadmap","tags":["Work"],"color":"Yellow"}')
 NOTE_ID=$(echo "$NOTE" | jq -r .id)
